@@ -122,7 +122,11 @@ async def run_fundamental_agent(
         "Indexed Filing Passages:\n\n" + "\n\n".join(blocks)
     )
     llm_out, res = await llm_client.generate_structured(
-        FUNDAMENTAL_SYSTEM_PROMPT, user_prompt, FundamentalAgentOutput
+        FUNDAMENTAL_SYSTEM_PROMPT,
+        user_prompt,
+        FundamentalAgentOutput,
+        purpose="fundamental",
+        complex_task=True,
     )
     if llm_out is not None:
         return llm_out, True, None

@@ -1,10 +1,9 @@
-"""Agent 5 — Judge Agent: synthesizes Bull/Bear debate, rejects unverified claims, and emits calibrated probabilities."""
+"""Agent 5 — Judge Agent: qualitative Bull/Bear synthesis and claim rejection."""
 
 from typing import Any
 
 from app.agents.llm_client import LLMClient
 from app.agents.prompts import JUDGE_SYSTEM_PROMPT
-from app.evaluation.brier import validate_and_normalize_probabilities
 from app.schemas.agents import (
     FundamentalAgentOutput,
     IntegrityAgentOutput,
@@ -56,7 +55,7 @@ def _deterministic_judge_output(
             f"Disagreement preserved: Quant Agent is {quant.stance} while Fundamental Agent is {fundamental.stance}."
         )
 
-    # Calibrated score heuristic
+    # Qualitative stance is not a statistical probability or forecast.
     score = 0.0
     stance_map = {"bullish": 1.0, "neutral": 0.0, "bearish": -1.0}
     score += 0.45 * stance_map.get(quant.stance, 0.0)
@@ -65,24 +64,15 @@ def _deterministic_judge_output(
     sent_weight = 0.0 if integrity.threats else 0.15
     score += sent_weight * stance_map.get(sentiment.stance, 0.0)
 
-    # Map score in [-1, 1] to calibrated 3-class probabilities
-    raw_out = max(0.10, min(0.75, 0.33 + 0.30 * score))
-    raw_und = max(0.10, min(0.75, 0.33 - 0.30 * score))
-    raw_neu = max(0.15, 1.0 - raw_out - raw_und)
-    p_out, p_neu, p_und = validate_and_normalize_probabilities(raw_out, raw_neu, raw_und, tolerance=0.5)
-
-    if p_out > p_und and p_out > p_neu:
+    if score > 0.15:
         final_stance = "outperform"
-    elif p_und > p_out and p_und > p_neu:
+    elif score < -0.15:
         final_stance = "underperform"
     else:
         final_stance = "neutral"
 
     bull_case = " ".join(bull_points) if bull_points else "No strong bullish catalysts verified in current dataset."
     bear_case = " ".join(bear_points) if bear_points else "No severe bearish fundamentals verified in current dataset."
-
-    exp_ret = quant.metrics.get("excess_return_pct")
-    conf = round((quant.confidence + fundamental.confidence + integrity.confidence) / 3.0, 3)
 
     return JudgeAgentOutput(
         final_stance=final_stance,
@@ -92,15 +82,10 @@ def _deterministic_judge_output(
         unresolved_uncertainties=uncertainties or ["Forward macro sensitivity remains uncertain."],
         rejected_claims=rejected,
         final_thesis=(
-            f"For {company_id}, the Judge synthesizes a {final_stance} outlook "
-            f"(P(outperform)={p_out:.0%}, P(neutral)={p_neu:.0%}, P(underperform)={p_und:.0%}) "
-            f"based on verified filings, quantitative price/benchmark data, and integrity filtering."
+            f"For {company_id}, the Judge's qualitative synthesis is {final_stance}, "
+            "based on available filings, market evidence, and integrity filtering. "
+            "This is not a numerical forecast."
         ),
-        prob_outperform=p_out,
-        prob_underperform=p_und,
-        prob_neutral=p_neu,
-        expected_relative_return=exp_ret,
-        confidence=conf,
         rationale=(
             f"Quant={quant.stance} (conf={quant.confidence:.2f}), "
             f"Fundamental={fundamental.stance} (conf={fundamental.confidence:.2f}), "
@@ -118,7 +103,7 @@ async def run_judge_agent(
     verified_claims: list[dict[str, Any]],
     llm_client: LLMClient,
 ) -> tuple[JudgeAgentOutput, bool, str | None]:
-    """Execute Judge Agent to synthesize debate and calibrated probabilities."""
+    """Execute the qualitative Judge Agent without asking it for numerical forecasts."""
     det_out = _deterministic_judge_output(company_id, quant, fundamental, sentiment, integrity, verified_claims)
 
     if not llm_client.is_configured:
@@ -132,16 +117,13 @@ async def run_judge_agent(
         f"Integrity Agent:\n{integrity.model_dump_json(indent=2)}\n\n"
         f"Verified Claims Summary:\n{[{k: v for k, v in c.items() if k != 'citation'} for c in verified_claims]}\n"
     )
-    llm_out, res = await llm_client.generate_structured(JUDGE_SYSTEM_PROMPT, user_prompt, JudgeAgentOutput)
+    llm_out, res = await llm_client.generate_structured(
+        JUDGE_SYSTEM_PROMPT,
+        user_prompt,
+        JudgeAgentOutput,
+        purpose="judge",
+        complex_task=True,
+    )
     if llm_out is not None:
-        try:
-            p_out, p_neu, p_und = validate_and_normalize_probabilities(
-                llm_out.prob_outperform, llm_out.prob_neutral, llm_out.prob_underperform, tolerance=0.15
-            )
-            llm_out.prob_outperform = p_out
-            llm_out.prob_neutral = p_neu
-            llm_out.prob_underperform = p_und
-            return llm_out, True, None
-        except ValueError:
-            return det_out, False, "LLM probabilities failed validation; used deterministic calibration."
+        return llm_out, True, None
     return det_out, False, res.error

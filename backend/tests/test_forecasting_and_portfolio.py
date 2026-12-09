@@ -1,6 +1,7 @@
 """Tests for probability validation, Brier score, and paper portfolio risk enforcement."""
 
 import pytest
+
 from app.evaluation.brier import (
     calculate_multiclass_brier_score,
     compute_calibration_summary,
@@ -72,3 +73,34 @@ def test_portfolio_limits_enforced_in_backend(client):
         json={"company_id": "COMP_ALPHA", "action": "sell", "quantity": 500},
     )
     assert bad_sell.status_code == 422
+
+    before_reconfigure = client.get("/api/portfolio").json()
+    reconfigured = client.post(
+        "/api/portfolio/configure",
+        json={
+            "name": "Test Desk",
+            "initial_capital": 100000.0,
+            "max_position_weight": 0.30,
+            "max_sector_weight": 0.45,
+            "max_drawdown_pct": 0.20,
+        },
+    )
+    assert reconfigured.status_code == 200
+    after_reconfigure = reconfigured.json()
+    assert after_reconfigure["account_id"] == before_reconfigure["account_id"]
+    assert after_reconfigure["cash_balance"] == before_reconfigure["cash_balance"]
+    assert after_reconfigure["positions"] == before_reconfigure["positions"]
+    assert after_reconfigure["snapshots"] == before_reconfigure["snapshots"]
+
+    changed_capital = client.post(
+        "/api/portfolio/configure",
+        json={
+            "name": "Test Desk",
+            "initial_capital": 200000.0,
+            "max_position_weight": 0.30,
+            "max_sector_weight": 0.45,
+            "max_drawdown_pct": 0.20,
+        },
+    )
+    assert changed_capital.status_code == 409
+    assert client.get("/api/portfolio").json()["positions"] == before_reconfigure["positions"]

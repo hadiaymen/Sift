@@ -50,7 +50,7 @@ def validate_upload_file(file: UploadFile, content_bytes: bytes, max_mb: int) ->
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Uploaded file is empty.")
     if len(content_bytes) > max_bytes:
         raise HTTPException(
-            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
             detail=f"File exceeds maximum allowed size of {max_mb} MB.",
         )
     return safe_name

@@ -147,7 +147,12 @@ async def run_quant_agent(
         f"Computed Deterministic Metrics (JSON):\n{metrics}\n\n"
         "Produce a QuantAgentOutput JSON summarizing trends, anomalies, risks, and stance."
     )
-    llm_out, res = await llm_client.generate_structured(QUANT_SYSTEM_PROMPT, user_prompt, QuantAgentOutput)
+    llm_out, res = await llm_client.generate_structured(
+        QUANT_SYSTEM_PROMPT,
+        user_prompt,
+        QuantAgentOutput,
+        purpose="quant",
+    )
     if llm_out is not None:
         # Preserve deterministic metrics so LLM cannot alter computed numbers
         llm_out.metrics = metrics

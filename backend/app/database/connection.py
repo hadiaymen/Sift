@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from app.core.config import get_settings
+from app.database.migrations import apply_migrations
 from app.database.schema import SCHEMA_SQL
 
 
@@ -26,6 +27,7 @@ def init_db(db_path: Path | None = None) -> None:
     conn = get_connection(db_path)
     try:
         conn.executescript(SCHEMA_SQL)
+        apply_migrations(conn)
         conn.commit()
     finally:
         conn.close()

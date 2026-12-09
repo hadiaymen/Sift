@@ -88,7 +88,7 @@ class IntegrityAgentOutput(BaseModel):
 
 
 class JudgeAgentOutput(BaseModel):
-    """Structured output from Agent 5 — Judge Agent."""
+    """Qualitative synthesis from Agent 5; numerical forecasts use validated market models."""
 
     agent_name: Literal["judge"] = "judge"
     final_stance: Literal["outperform", "neutral", "underperform"]
@@ -98,9 +98,4 @@ class JudgeAgentOutput(BaseModel):
     unresolved_uncertainties: list[str] = Field(default_factory=list)
     rejected_claims: list[str] = Field(default_factory=list)
     final_thesis: str
-    prob_outperform: float = Field(..., ge=0.0, le=1.0)
-    prob_underperform: float = Field(..., ge=0.0, le=1.0)
-    prob_neutral: float = Field(..., ge=0.0, le=1.0)
-    expected_relative_return: float | None = None
-    confidence: float = Field(..., ge=0.0, le=1.0)
     rationale: str

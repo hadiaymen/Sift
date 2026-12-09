@@ -1,5 +1,7 @@
 # FINAL QA REPORT
 
+> **Historical snapshot:** This report describes the pre-India implementation as of 2026-12-09. Its forecast/shock conclusions do not describe the current model-gated forecast behavior. See [FINAL_TEST_REPORT.md](./FINAL_TEST_REPORT.md) and [IMPLEMENTATION_REPORT.md](./IMPLEMENTATION_REPORT.md) for the current results and blockers.
+
 **PROJECT:** SIFT — Autonomous Multi-Agent Financial Intelligence Platform  
 **AUDIT DATE:** 2026-12-09  
 **ENVIRONMENT:** Windows, Python 3.14.4, Node.js v24.14.1, npm 11.11.0, FastAPI 0.166.0, Next.js 15.5.29, SQLite (WAL mode)

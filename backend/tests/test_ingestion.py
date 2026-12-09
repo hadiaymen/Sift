@@ -1,5 +1,6 @@
 """Tests for dataset parsing, invalid dataset handling, and company filtering."""
 
+from app.core.config import get_settings
 from app.ingestion.parser import parse_csv_bytes, parse_json_bytes, parse_text_bytes
 
 
@@ -39,6 +40,19 @@ def test_invalid_upload_rejected_by_api(client):
     )
     assert resp.status_code == 400
     assert "Unsupported file extension" in resp.json()["detail"]
+
+
+def test_upload_size_limit_is_checked_before_full_body_read(client, monkeypatch):
+    monkeypatch.setenv("SIFT_MAX_UPLOAD_MB", "1")
+    get_settings.cache_clear()
+
+    resp = client.post(
+        "/api/dataset/upload",
+        files={"file": ("large.csv", b"x" * (1024 * 1024 + 1), "text/csv")},
+    )
+
+    assert resp.status_code == 413
+    assert "maximum allowed size of 1 MB" in resp.json()["detail"]
 
 
 def test_company_search_filtering(client):

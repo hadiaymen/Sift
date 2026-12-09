@@ -57,41 +57,102 @@ def reset_or_configure_account(
     max_sector_weight: float,
     max_drawdown_pct: float,
 ) -> dict[str, Any]:
-    """Reset or create the paper portfolio account with new risk parameters."""
-    conn.execute("DELETE FROM portfolio_accounts")
-    account_id = f"acct_{uuid.uuid4().hex[:8]}"
+    """Create or safely reconfigure a paper account without discarding its history."""
     now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-    conn.execute(
-        """
-        INSERT INTO portfolio_accounts
-        (account_id, name, initial_capital, cash_balance, max_position_weight, max_sector_weight, max_drawdown_pct, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        (
-            account_id,
-            name,
-            initial_capital,
-            initial_capital,
-            max_position_weight,
-            max_sector_weight,
-            max_drawdown_pct,
-            now,
-            now,
-        ),
-    )
-    conn.execute(
-        """
-        INSERT INTO portfolio_snapshots (account_id, snapshot_date, total_value, cash_balance, invested_value, drawdown_pct)
-        VALUES (?, ?, ?, ?, 0.0, 0.0)
-        """,
-        (account_id, now, initial_capital, initial_capital),
-    )
+    account = conn.execute(
+        "SELECT * FROM portfolio_accounts ORDER BY created_at ASC LIMIT 1"
+    ).fetchone()
+    if account is None:
+        account_id = f"acct_{uuid.uuid4().hex[:8]}"
+        conn.execute(
+            """
+            INSERT INTO portfolio_accounts
+            (account_id, name, initial_capital, cash_balance, max_position_weight,
+             max_sector_weight, max_drawdown_pct, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                account_id,
+                name,
+                initial_capital,
+                initial_capital,
+                max_position_weight,
+                max_sector_weight,
+                max_drawdown_pct,
+                now,
+                now,
+            ),
+        )
+        conn.execute(
+            """
+            INSERT INTO portfolio_snapshots (
+                account_id, snapshot_date, total_value, cash_balance, invested_value, drawdown_pct
+            ) VALUES (?, ?, ?, ?, 0.0, 0.0)
+            """,
+            (account_id, now, initial_capital, initial_capital),
+        )
+    else:
+        account_id = account["account_id"]
+        has_positions = conn.execute(
+            "SELECT 1 FROM portfolio_positions WHERE account_id = ? LIMIT 1",
+            (account_id,),
+        ).fetchone() is not None
+        snapshot_count = conn.execute(
+            "SELECT COUNT(*) AS count FROM portfolio_snapshots WHERE account_id = ?",
+            (account_id,),
+        ).fetchone()["count"]
+        has_history = has_positions or int(snapshot_count) > 1
+        if has_history and initial_capital != float(account["initial_capital"]):
+            raise RiskConstraintError(
+                "Initial capital cannot be changed after trades have been recorded; "
+                "existing portfolio history was preserved."
+            )
+
+        conn.execute(
+            """
+            UPDATE portfolio_accounts
+            SET name = ?, max_position_weight = ?, max_sector_weight = ?,
+                max_drawdown_pct = ?, updated_at = ?
+            WHERE account_id = ?
+            """,
+            (
+                name,
+                max_position_weight,
+                max_sector_weight,
+                max_drawdown_pct,
+                now,
+                account_id,
+            ),
+        )
+        if not has_history and initial_capital != float(account["initial_capital"]):
+            conn.execute(
+                """
+                UPDATE portfolio_accounts
+                SET initial_capital = ?, cash_balance = ?
+                WHERE account_id = ?
+                """,
+                (initial_capital, initial_capital, account_id),
+            )
+            conn.execute(
+                """
+                UPDATE portfolio_snapshots
+                SET snapshot_date = ?, total_value = ?, cash_balance = ?,
+                    invested_value = 0.0, drawdown_pct = 0.0
+                WHERE account_id = ?
+                """,
+                (now, initial_capital, initial_capital, account_id),
+            )
+
     record_audit_event(
         conn,
         event_type="portfolio_configured",
         resource_type="portfolio",
         resource_id=account_id,
-        details={"initial_capital": initial_capital, "max_position_weight": max_position_weight},
+        details={
+            "initial_capital": initial_capital,
+            "max_position_weight": max_position_weight,
+            "portfolio_history_preserved": account is not None,
+        },
     )
     return get_portfolio_summary(conn)
 

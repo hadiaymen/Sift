@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse
 from app.api.routes import router
 from app.core.config import get_settings
 from app.core.logging import logger
+from app.core.version import APPLICATION_VERSION
 from app.database.connection import init_db
 from app.security.rate_limit import RateLimitMiddleware
 
@@ -24,7 +25,7 @@ def create_app() -> FastAPI:
     settings = get_settings()
     app = FastAPI(
         title="SIFT — Autonomous Financial Intelligence & Research Platform",
-        version="1.0.0",
+        version=APPLICATION_VERSION,
         docs_url="/api/docs",
         redoc_url="/api/redoc",
         lifespan=lifespan,
@@ -35,7 +36,7 @@ def create_app() -> FastAPI:
         allow_origins=settings.cors_origin_list,
         allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-        allow_headers=["Content-Type", "Authorization"],
+        allow_headers=["Content-Type", "Authorization", "X-API-Key"],
     )
     app.add_middleware(RateLimitMiddleware, max_requests_per_minute=settings.rate_limit_per_minute)
 

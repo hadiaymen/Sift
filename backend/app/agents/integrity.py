@@ -17,7 +17,8 @@ def _deterministic_integrity_output(
     notes: list[str] = []
 
     for f in feeds:
-        san = inspect_and_sanitize_text(f"{f['headline']}\n{f['content']}")
+        source_text = f"{f['headline']}\n{f['content']}"
+        san = inspect_and_sanitize_text(source_text)
         if san.is_suspicious:
             threats.append(
                 ThreatFinding(
@@ -29,7 +30,8 @@ def _deterministic_integrity_output(
                 )
             )
         if f["trust_status"] == "unverified" and any(
-            kw in f["content"].lower() for kw in ("rumour", "alleged", "unconfirmed", "anonymous", "whisper", "fraud")
+            kw in source_text.lower()
+            for kw in ("rumour", "alleged", "unconfirmed", "anonymous", "whisper", "fraud")
         ):
             threats.append(
                 ThreatFinding(
@@ -92,7 +94,15 @@ async def run_integrity_agent(
         """
         SELECT feed_id, headline, content, sanitized_content, source_identifier, timestamp, trust_status, injection_detected
         FROM feed_items
-        WHERE company_id = ? OR company_id IS NULL
+        WHERE (company_id = ? OR company_id IS NULL)
+          AND NOT EXISTS (
+              SELECT 1 FROM news_articles n
+              WHERE n.canonical_url = feed_items.document_reference
+                AND (
+                    n.is_stale = 1 OR n.relevance_score < 2.0
+                    OR n.article_type IN ('opinion', 'commentary')
+                )
+          )
         ORDER BY timestamp DESC
         LIMIT 20
         """,
@@ -123,7 +133,10 @@ async def run_integrity_agent(
         "Feed Items (Sanitized & Isolated):\n" + "\n\n".join(blocks)
     )
     llm_out, res = await llm_client.generate_structured(
-        INTEGRITY_SYSTEM_PROMPT, user_prompt, IntegrityAgentOutput
+        INTEGRITY_SYSTEM_PROMPT,
+        user_prompt,
+        IntegrityAgentOutput,
+        purpose="integrity",
     )
     if llm_out is not None:
         # Always preserve deterministic injection detections so an LLM can never miss them

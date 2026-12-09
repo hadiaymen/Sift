@@ -1,5 +1,7 @@
 # TEST RESULTS
 
+> **Current status (2026-12-10):** This file's original results below are a historical 2026-12-09 snapshot. The current final run is documented in [FINAL_TEST_REPORT.md](./FINAL_TEST_REPORT.md): backend 45 passed, changed-file Ruff checks passed, frontend 4 passed, typecheck passed, and production build passed. External Gemini/market/news integrations remain credential-, licensing-, or rate-limit-blocked.
+
 **Audit Date:** 2026-12-09
 
 ## 1. Backend Pytest (`backend\.venv\Scripts\pytest.exe -v`)

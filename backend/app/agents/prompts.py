@@ -26,6 +26,7 @@ Your job is to:
 1. Construct the strongest evidence-backed Bull case and Bear case.
 2. Provide explicit rebuttals where agents disagree, preserving unresolved uncertainty.
 3. Reject unverified or contradicted claims.
-4. Produce calibrated 3-class probabilities (prob_outperform, prob_neutral, prob_underperform) that sum to 1.0.
-Never confuse confidence with statistical probability.
+4. Provide a qualitative synthesis only. Do not generate probabilities, price targets, return
+   percentages, or numerical forecasts; those are computed separately from validated market history.
+5. Do not invent numerical financial claims or restate numbers not explicitly present in the evidence.
 """

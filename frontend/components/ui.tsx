@@ -9,9 +9,7 @@ export function Card({
   className?: string;
 }) {
   return (
-    <div
-      className={`rounded-lg border border-[#272D32] bg-[#121518] p-4 ${className}`}
-    >
+    <div className={`liquid-glass rounded-[28px] border border-[#8EB69B]/20 p-5 sm:p-6 ${className}`}>
       {children}
     </div>
   );
@@ -27,12 +25,14 @@ export function PageHeader({
   actions?: React.ReactNode;
 }) {
   return (
-    <div className="mb-6 flex flex-col gap-3 border-b border-[#272D32] pb-4 sm:flex-row sm:items-center sm:justify-between">
-      <div>
-        <h1 className="text-xl font-semibold tracking-tight text-[#F4F5F6]">{title}</h1>
-        <p className="mt-1 text-sm text-[#929AA3]">{subtitle}</p>
+    <div className="mb-8 flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
+      <div className="min-w-0">
+        <h1 className="text-3xl font-bold tracking-[-0.75px] text-[#DAF1DE] sm:text-[44px] sm:leading-[1.18]">
+          {title}
+        </h1>
+        <p className="mt-2 text-sm leading-6 text-[#8EB69B] sm:text-[15px]">{subtitle}</p>
       </div>
-      {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+      {actions && <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}
     </div>
   );
 }
@@ -50,19 +50,19 @@ export function StatCard({
 }) {
   const toneColor =
     tone === "positive"
-      ? "text-[#38B67A]"
+      ? "text-[#4ADE80]"
       : tone === "negative"
-        ? "text-[#E36B6B]"
+        ? "text-[#F87171]"
         : tone === "warning"
-          ? "text-[#E5B65C]"
-          : "text-[#F4F5F6]";
+          ? "text-[#FBBF24]"
+          : "text-[#DAF1DE]";
 
   return (
-    <Card>
-      <div className="text-xs font-medium uppercase tracking-wider text-[#929AA3]">{label}</div>
-      <div className={`mt-2 text-2xl font-semibold tabular-nums ${toneColor}`}>{value}</div>
-      {hint && <div className="mt-1 text-xs text-[#929AA3]">{hint}</div>}
-    </Card>
+    <article className="liquid-glass flex h-full flex-col justify-between gap-3 rounded-[28px] border border-[#8EB69B]/20 p-5 sm:p-6">
+      <div className="text-sm font-medium text-[#8EB69B]">{label}</div>
+      <div className={`text-3xl font-bold tabular-nums sm:text-[36px] ${toneColor}`}>{value}</div>
+      {hint && <div className="text-xs leading-5 text-[#8EB69B]">{hint}</div>}
+    </article>
   );
 }
 
@@ -77,11 +77,11 @@ export function StatusBadge({
   label: string;
 }) {
   const styles = {
-    positive: "border-[#38B67A]/40 bg-[#38B67A]/10 text-[#38B67A]",
-    negative: "border-[#E36B6B]/40 bg-[#E36B6B]/10 text-[#E36B6B]",
-    warning: "border-[#E5B65C]/40 bg-[#E5B65C]/10 text-[#E5B65C]",
-    info: "border-blue-400/40 bg-blue-400/10 text-blue-400",
-    neutral: "border-[#272D32] bg-[#191E22] text-[#929AA3]",
+    positive: "border-[#4ADE80]/35 bg-[#4ADE80]/10 text-[#4ADE80]",
+    negative: "border-[#F87171]/35 bg-[#F87171]/10 text-[#F87171]",
+    warning: "border-[#FBBF24]/35 bg-[#FBBF24]/10 text-[#FBBF24]",
+    info: "border-[#8EB69B]/35 bg-[#8EB69B]/10 text-[#DAF1DE]",
+    neutral: "border-[#8EB69B]/20 bg-[#0B2B26] text-[#8EB69B]",
   }[status];
 
   const Icon = {
@@ -94,7 +94,7 @@ export function StatusBadge({
 
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded border px-2 py-0.5 text-xs font-medium ${styles}`}
+      className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium ${styles}`}
     >
       <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
       <span>{label}</span>
@@ -112,10 +112,10 @@ export function EmptyState({
   action?: React.ReactNode;
 }) {
   return (
-    <Card className="flex flex-col items-center justify-center py-10 text-center">
-      <ShieldAlert className="mb-3 h-8 w-8 text-[#929AA3]" aria-hidden="true" />
-      <h2 className="text-sm font-medium text-[#F4F5F6]">{title}</h2>
-      <p className="mt-1 max-w-md text-xs text-[#929AA3]">{description}</p>
+    <Card className="flex min-h-56 flex-col items-center justify-center text-center">
+      <ShieldAlert className="mb-3 h-8 w-8 text-[#8EB69B]" aria-hidden="true" />
+      <h2 className="text-lg font-semibold text-[#DAF1DE]">{title}</h2>
+      <p className="mt-2 max-w-md text-sm leading-6 text-[#8EB69B]">{description}</p>
       {action && <div className="mt-4">{action}</div>}
     </Card>
   );
@@ -125,7 +125,7 @@ export function ErrorBanner({ message }: { message: string }) {
   return (
     <div
       role="alert"
-      className="mb-4 flex items-center gap-2 rounded-lg border border-[#E36B6B]/50 bg-[#E36B6B]/10 px-4 py-3 text-sm text-[#E36B6B]"
+      className="mb-4 flex items-center gap-2 rounded-2xl border border-[#F87171]/35 bg-[#F87171]/10 px-4 py-3 text-sm text-[#F87171]"
     >
       <XCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
       <span>{message}</span>

@@ -1,8 +1,9 @@
 """API request and response schemas for SIFT."""
 
-from typing import Literal
+from datetime import date
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, HttpUrl, field_validator, model_validator
 
 
 class ResearchRunRequest(BaseModel):
@@ -52,17 +53,132 @@ class ForecastOutcomeRequest(BaseModel):
     resolved_date: str | None = None
 
 
+class ModelForecastOutcomeRequest(BaseModel):
+    actual_class: Literal["rise", "stable", "fall"]
+    actual_return: float = Field(..., ge=-1.0, le=10.0)
+    resolved_at: str | None = Field(default=None, max_length=64)
+
+
 class ProviderStatusResponse(BaseModel):
     provider: str
     model: str | None
+    complex_model: str | None = None
     configured: bool
     base_url_configured: bool
+
+
+class ProviderHealthResponse(BaseModel):
+    provider_name: str
+    provider_kind: str
+    status: str
+    message: str
+    last_checked_at: str | None = None
+    last_success_at: str | None = None
+    latest_data_at: str | None = None
+    feed_type: str
+    latency_ms: int | None = None
+
+
+class BackgroundWorkerHealthResponse(BaseModel):
+    status: str
+    mode: str
+    durable: bool
+    message: str
+
+
+class InstrumentMappingRequest(BaseModel):
+    company_code: str = Field(..., min_length=1, max_length=32, pattern=r"^[A-Za-z0-9._-]+$")
+    exchange: Literal["NSE", "BSE"]
+    symbol: str = Field(..., min_length=1, max_length=32, pattern=r"^[A-Za-z0-9._-]+$")
+    company_name: str = Field(..., min_length=2, max_length=160)
+    sector: str = Field(default="UNCLASSIFIED", min_length=2, max_length=80)
+    isin: str | None = Field(default=None, min_length=12, max_length=12, pattern=r"^[A-Z]{2}[A-Z0-9]{10}$")
+    alpha_vantage_symbol: str | None = Field(default=None, min_length=1, max_length=80)
+    mapping_source: HttpUrl
+    aliases: list[Annotated[str, Field(min_length=1, max_length=100)]] = Field(
+        default_factory=list,
+        max_length=10,
+    )
+    is_primary: bool = False
+
+    @field_validator("mapping_source")
+    @classmethod
+    def require_exchange_source(cls, value: HttpUrl) -> HttpUrl:
+        host = (value.host or "").lower().rstrip(".")
+        if value.scheme != "https":
+            raise ValueError("Symbol mapping source URLs must use HTTPS.")
+        if not any(
+            host == domain or host.endswith(f".{domain}")
+            for domain in ("nseindia.com", "bseindia.com")
+        ):
+            raise ValueError("Symbol mappings must cite an NSE or BSE official page.")
+        return value
+
+
+class InstrumentVerificationRequest(BaseModel):
+    verification_source: HttpUrl
+    verification_note: str = Field(..., min_length=20, max_length=500)
+
+    @field_validator("verification_source")
+    @classmethod
+    def require_exchange_source(cls, value: HttpUrl) -> HttpUrl:
+        host = (value.host or "").lower().rstrip(".")
+        if value.scheme != "https" or not any(
+            host == domain or host.endswith(f".{domain}")
+            for domain in ("nseindia.com", "bseindia.com")
+        ):
+            raise ValueError("Verification sources must be HTTPS pages on NSE or BSE.")
+        return value
+
+
+class ExchangeHolidayInput(BaseModel):
+    holiday_date: date
+    holiday_name: str = Field(..., min_length=2, max_length=120)
+
+
+class ExchangeCalendarImportRequest(BaseModel):
+    exchange: Literal["NSE", "BSE"]
+    calendar_year: int = Field(..., ge=2020, le=2100)
+    source_url: HttpUrl
+    verification_note: str = Field(..., min_length=30, max_length=500)
+    holidays: list[ExchangeHolidayInput] = Field(..., min_length=1, max_length=30)
+
+    @field_validator("source_url")
+    @classmethod
+    def require_exchange_source(cls, value: HttpUrl) -> HttpUrl:
+        host = (value.host or "").lower().rstrip(".")
+        if value.scheme != "https" or not any(
+            host == domain or host.endswith(f".{domain}")
+            for domain in ("nseindia.com", "bseindia.com")
+        ):
+            raise ValueError("Calendar sources must be HTTPS pages on NSE or BSE.")
+        return value
+
+    @model_validator(mode="after")
+    def validate_calendar_entries(self):
+        dates = [holiday.holiday_date for holiday in self.holidays]
+        if any(holiday.holiday_date.year != self.calendar_year for holiday in self.holidays):
+            raise ValueError("Every holiday date must belong to the selected calendar year.")
+        if len(set(dates)) != len(dates):
+            raise ValueError("Holiday dates must be unique.")
+        return self
+
+
+class NewsSyncRequest(BaseModel):
+    company_id: str = Field(..., min_length=1, max_length=64)
 
 
 class HealthResponse(BaseModel):
     status: str
     environment: str
+    backend_status: str
     database_connected: bool
+    database_status: str
     llm: ProviderStatusResponse
+    gemini_status: str
+    market_providers: list[ProviderHealthResponse]
+    news_providers: list[ProviderHealthResponse]
+    background_worker: BackgroundWorkerHealthResponse
+    application_version: str
     dataset_loaded: bool
     fixture_count: int

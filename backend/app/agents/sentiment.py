@@ -78,7 +78,15 @@ async def run_sentiment_agent(
         """
         SELECT feed_id, headline, content, sanitized_content, source_identifier, timestamp, category, trust_status, injection_detected
         FROM feed_items
-        WHERE company_id = ? OR company_id IS NULL
+        WHERE (company_id = ? OR company_id IS NULL)
+          AND NOT EXISTS (
+              SELECT 1 FROM news_articles n
+              WHERE n.canonical_url = feed_items.document_reference
+                AND (
+                    n.is_stale = 1 OR n.relevance_score < 2.0
+                    OR n.article_type IN ('opinion', 'commentary')
+                )
+          )
         ORDER BY timestamp DESC
         LIMIT 20
         """,
@@ -99,7 +107,10 @@ async def run_sentiment_agent(
 
     user_prompt = f"Company Code: {company_id}\nMarket Feed Items:\n\n" + "\n\n".join(blocks)
     llm_out, res = await llm_client.generate_structured(
-        SENTIMENT_SYSTEM_PROMPT, user_prompt, SentimentAgentOutput
+        SENTIMENT_SYSTEM_PROMPT,
+        user_prompt,
+        SentimentAgentOutput,
+        purpose="sentiment",
     )
     if llm_out is not None:
         return llm_out, True, None
