@@ -1,10 +1,6 @@
 export const API_BASE =
   process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/$/, "") || "http://localhost:8000";
 
-const REQUEST_TIMEOUT_MS = 12_000;
-const MAX_GET_ATTEMPTS = 2;
-const RETRYABLE_GET_STATUSES = new Set([408, 429, 502, 503, 504]);
-
 export class ApiError extends Error {
   status: number;
   constructor(status: number, message: string) {
@@ -13,101 +9,116 @@ export class ApiError extends Error {
   }
 }
 
-async function errorMessage(response: Response): Promise<string> {
-  const body = await response.text();
-  if (!body) return `Request failed (${response.status}).`;
-  try {
-    const data: unknown = JSON.parse(body);
-    if (typeof data === "object" && data !== null && "detail" in data) {
-      const detail = data.detail;
-      if (typeof detail === "string" && detail.trim()) return detail;
-    }
-  } catch (error) {
-    if (!(error instanceof SyntaxError)) throw error;
-    return `The backend returned a non-JSON error (${response.status}).`;
-  }
-  return `Request failed (${response.status}).`;
-}
+const REQUEST_TIMEOUT_MS = 10_000;
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const method = (init?.method ?? "GET").toUpperCase();
-  const attempts = method === "GET" ? MAX_GET_ATTEMPTS : 1;
-  for (let attempt = 0; attempt < attempts; attempt += 1) {
+  const method = (init?.method || "GET").toUpperCase();
+  const maxAttempts = method === "GET" ? 2 : 1;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-    const headers = new Headers(init?.headers);
-    if (!(init?.body instanceof FormData) && !headers.has("Content-Type")) {
-      headers.set("Content-Type", "application/json");
-    }
-    let response: Response;
+    const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+
     try {
-      response = await fetch(`${API_BASE}${path}`, {
+      const res = await fetch(`${API_BASE}${path}`, {
         ...init,
-        method,
-        headers,
         signal: controller.signal,
+        headers: {
+          ...(init?.body instanceof FormData ? {} : { "Content-Type": "application/json" }),
+          ...(init?.headers || {}),
+        },
         cache: "no-store",
       });
-    } catch (error) {
-      if (controller.signal.aborted) {
+
+      if (!res.ok) {
+        let detail = `Request failed (${res.status})`;
+        try {
+          const data = await res.json();
+          if (data?.detail) detail = String(data.detail);
+        } catch {
+          // ignore non-json error body
+        }
+        if (attempt < maxAttempts && [502, 503, 504].includes(res.status)) {
+          continue;
+        }
+        throw new ApiError(res.status, detail);
+      }
+
+      let parsed: unknown;
+      try {
+        parsed = await res.json();
+      } catch {
+        throw new ApiError(502, "The backend returned invalid JSON.");
+      }
+
+      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+        throw new ApiError(502, "The backend returned an unexpected response shape.");
+      }
+      return parsed as T;
+    } catch (err) {
+      if (err instanceof ApiError) {
+        throw err;
+      }
+      if (err instanceof DOMException && err.name === "AbortError") {
         throw new ApiError(0, "The request timed out while waiting for the backend.");
       }
-      if (attempt + 1 < attempts) {
-        await new Promise((resolve) => setTimeout(resolve, 200));
+      if (attempt < maxAttempts) {
         continue;
       }
-      throw new ApiError(
-        0,
-        error instanceof Error
-          ? `Could not connect to the backend: ${error.message}`
-          : "Could not connect to the backend."
-      );
+      throw new ApiError(0, err instanceof Error ? err.message : "Network request failed.");
     } finally {
-      clearTimeout(timeoutId);
+      clearTimeout(timer);
     }
-
-    if (!response.ok) {
-      const message = await errorMessage(response);
-      if (attempt + 1 < attempts && RETRYABLE_GET_STATUSES.has(response.status)) {
-        await new Promise((resolve) => setTimeout(resolve, 200));
-        continue;
-      }
-      throw new ApiError(response.status, message);
-    }
-
-    if (!response.headers.get("content-type")?.includes("application/json")) {
-      throw new ApiError(502, "The backend returned a non-JSON response.");
-    }
-    let data: unknown;
-    try {
-      data = await response.json();
-    } catch (error) {
-      if (!(error instanceof SyntaxError)) throw error;
-      throw new ApiError(502, "The backend returned invalid JSON.");
-    }
-    if (typeof data !== "object" || data === null || Array.isArray(data)) {
-      throw new ApiError(502, "The backend returned an unexpected response shape.");
-    }
-    return data as T;
   }
-  throw new ApiError(0, "The backend request could not be completed.");
+
+  throw new ApiError(0, "Request failed.");
 }
 
 export const api = {
   health: () => request<HealthData>("/api/health"),
   dashboard: () => request<DashboardData>("/api/dashboard"),
-  indiaMarketOverview: () => request<IndiaMarketOverview>("/api/market/overview"),
-  providersHealth: () => request<{ providers: DataProviderHealth[] }>("/api/providers/health"),
-  agentsStatus: () => request<{ agents: AgentHealth[] }>("/api/agents/status"),
-  modelForecasts: (instrument_id?: string) =>
-    request<{ forecasts: ModelForecast[] }>(
-      `/api/model-forecasts${instrument_id ? `?instrument_id=${encodeURIComponent(instrument_id)}` : ""}`
+  marketOverview: () => request<MarketOverviewData>("/api/market/overview"),
+  marketIndices: () => request<{ indices: MarketIndexBar[]; currency: string; timezone: string }>("/api/market/indices"),
+  searchStocks: (search?: string, limit = 50) => {
+    const params = new URLSearchParams();
+    if (search) params.set("search", search);
+    params.set("limit", String(limit));
+    return request<{ instruments: IndianInstrument[] }>(`/api/stocks/search?${params.toString()}`);
+  },
+  instrumentDetail: (instrumentId: string) =>
+    request<InstrumentDetailData>(`/api/market/instruments/${encodeURIComponent(instrumentId)}`),
+  syncInstrument: (instrumentId: string) =>
+    request<Record<string, unknown>>(`/api/market/instruments/${encodeURIComponent(instrumentId)}/sync`, {
+      method: "POST",
+    }),
+  news: (companyId?: string, includeStale = true, limit = 50) => {
+    const params = new URLSearchParams();
+    if (companyId) params.set("company_id", companyId);
+    params.set("include_stale", String(includeStale));
+    params.set("limit", String(limit));
+    return request<{ articles: NewsArticle[] }>(`/api/news?${params.toString()}`);
+  },
+  syncNews: (company_id: string) =>
+    request<Record<string, unknown>>("/api/news/sync", {
+      method: "POST",
+      body: JSON.stringify({ company_id }),
+    }),
+  agentsStatus: () => request<AgentsStatusResponse>("/api/agents/status"),
+  providersHealth: () => request<{ providers: ProviderHealth[] }>("/api/providers/health"),
+  modelForecasts: (instrumentId?: string) =>
+    request<{ forecasts: ModelForecastItem[] }>(
+      `/api/model-forecasts${instrumentId ? `?instrument_id=${encodeURIComponent(instrumentId)}` : ""}`
     ),
-  financialNews: (include_stale = false) =>
-    request<{ articles: FinancialNewsItem[] }>(
-      `/api/news?include_stale=${include_stale ? "true" : "false"}`
+  modelForecastEvaluation: () => request<Record<string, unknown>>("/api/model-forecasts/evaluation"),
+  runInstrumentForecasts: (instrumentId: string) =>
+    request<{ instrument_id: string; forecasts: ModelForecastItem[] }>(
+      `/api/market/instruments/${encodeURIComponent(instrumentId)}/forecasts/run`,
+      { method: "POST" }
     ),
-  loadFixtures: () => request<{ status: string; ingested: Record<string, number> }>("/api/dataset/load-fixtures", { method: "POST" }),
+  loadFixtures: () =>
+    request<{ status: string; ingested: Record<string, number> }>("/api/dataset/load-fixtures", {
+      method: "POST",
+    }),
   uploadDataset: (file: File, companyCode?: string) => {
     const fd = new FormData();
     fd.append("file", file);
@@ -128,12 +139,19 @@ export const api = {
       body: JSON.stringify({ company_id, horizon_days, force_rerun }),
     }),
   enqueueResearch: (company_id: string, horizon_days = 30, force_rerun = false) =>
-    request<{ job_id: string; status: "queued" }>("/api/research/jobs", {
+    request<{ job_id: string; status: string; research_id?: string }>("/api/research/jobs", {
       method: "POST",
       body: JSON.stringify({ company_id, horizon_days, force_rerun }),
     }),
-  researchJob: (job_id: string) =>
-    request<ResearchJob>(`/api/research/jobs/${encodeURIComponent(job_id)}`),
+  researchJob: (jobId: string) =>
+    request<{
+      job_id: string;
+      status: string;
+      research_id?: string;
+      error?: string;
+      error_message?: string;
+      result?: { research_id?: string };
+    }>(`/api/research/jobs/${encodeURIComponent(jobId)}`),
   researchSessions: (company_id?: string) =>
     request<{ sessions: ResearchSession[] }>(
       `/api/research${company_id ? `?company_id=${encodeURIComponent(company_id)}` : ""}`
@@ -237,25 +255,163 @@ export interface ProviderStatus {
   base_url_configured: boolean;
 }
 
+export interface ProviderHealth {
+  provider_name: string;
+  provider_kind: string;
+  status: string;
+  message: string;
+  feed_type?: string;
+  latest_data_at?: string | null;
+}
+
 export interface HealthData {
   status: string;
   environment: string;
-  backend_status: string;
   database_connected: boolean;
-  database_status: string;
   llm: ProviderStatus;
-  gemini_status: string;
-  market_providers: DataProviderHealth[];
-  news_providers: DataProviderHealth[];
-  background_worker: {
-    status: string;
-    mode: string;
-    durable: boolean;
-    message: string;
-  };
-  application_version: string;
+  gemini_status?: string;
   dataset_loaded: boolean;
   fixture_count: number;
+}
+
+export interface MarketIndexBar {
+  index_code: string;
+  exchange: string;
+  trade_date: string;
+  close_value: number;
+  provider_name: string;
+  source_timestamp: string | null;
+  retrieved_at: string;
+  feed_type: string;
+}
+
+export interface MarketSession {
+  exchange: string;
+  status: string;
+  is_open: boolean | null;
+  timezone: string;
+  checked_at: string;
+  calendar_verified: boolean;
+  holiday_name: string | null;
+}
+
+export interface MarketOverviewData {
+  market: string;
+  currency: string;
+  timezone: string;
+  instruments_count: number;
+  indices: MarketIndexBar[];
+  latest_stock_bar: {
+    company_name: string;
+    exchange: string;
+    symbol: string;
+    trade_date: string;
+    close_price: number;
+    provider_name: string;
+    feed_type: string;
+  } | null;
+  sector_performance: Array<{
+    sector: string;
+    average_daily_return: number;
+    instrument_count: number;
+    latest_trade_date: string;
+  }>;
+  market_sessions: MarketSession[];
+  feed_type: string;
+  message: string;
+}
+
+export interface IndianInstrument {
+  instrument_id: string;
+  company_id: string;
+  exchange: string;
+  symbol: string;
+  company_name: string;
+  isin: string | null;
+  currency: string;
+  mapping_source: string;
+  mapping_verified: number;
+  is_primary: number;
+  sector: string;
+  latest_trade_date: string | null;
+  latest_close: number | null;
+  feed_type?: string | null;
+  provider_name?: string | null;
+  source_timestamp?: string | null;
+  retrieved_at?: string | null;
+}
+
+export interface InstrumentDetailData {
+  instrument: IndianInstrument & { alpha_vantage_symbol?: string | null };
+  bars: Array<{
+    trade_date: string;
+    open_price: number | null;
+    high_price: number | null;
+    low_price: number | null;
+    close_price: number;
+    volume: number | null;
+    feed_type: string;
+  }>;
+  latest_bar: {
+    trade_date: string;
+    close_price: number;
+    feed_type: string;
+  } | null;
+  feed_type: string;
+  source_timestamp: string | null;
+  retrieved_at: string | null;
+  indicators: Record<string, unknown>;
+}
+
+export interface NewsArticle {
+  article_id: string;
+  provider_name: string;
+  canonical_url: string;
+  headline: string;
+  publisher: string | null;
+  published_at: string | null;
+  provider_seen_at: string | null;
+  retrieved_at: string;
+  company_id: string | null;
+  sector: string | null;
+  content_excerpt: string | null;
+  relevance_score: number;
+  relevance_reasons: string[];
+  article_type: string;
+  sentiment_label: string;
+  sentiment_score: number | null;
+  verification_state: string;
+  is_stale: number;
+  is_fixture: number;
+}
+
+export interface AgentsStatusResponse {
+  provider: ProviderStatus;
+  agents: Array<{
+    agent_name: string;
+    role: string;
+    mode: string;
+    status: string;
+    ai_executed: boolean;
+    has_error: boolean;
+    last_run_at: string | null;
+  }>;
+}
+
+export interface ModelForecastItem {
+  model_forecast_id: string;
+  instrument_id: string;
+  company_id: string;
+  horizon_days: number;
+  forecast_date: string;
+  prob_up: number;
+  prob_flat: number;
+  prob_down: number;
+  expected_return: number | null;
+  model_name: string;
+  status: string;
+  actual_class?: string | null;
+  brier_score?: number | null;
 }
 
 export interface DashboardData {
@@ -282,122 +438,6 @@ export interface DashboardData {
   recent_signals: FeedItem[];
 }
 
-export interface IndiaMarketOverview {
-  market: string;
-  currency: "INR";
-  timezone: "Asia/Kolkata";
-  instruments_count: number;
-  indices: Array<{
-    index_code: string;
-    exchange: string;
-    trade_date: string;
-    close_value: number;
-    provider_name: string;
-    source_timestamp: string | null;
-    retrieved_at: string;
-    feed_type: "live" | "delayed" | "historical" | "unavailable";
-  }>;
-  latest_stock_bar: {
-    company_name: string;
-    exchange: string;
-    symbol: string;
-    trade_date: string;
-    close_price: number;
-    provider_name: string;
-    source_timestamp: string | null;
-    retrieved_at: string;
-    feed_type: "live" | "delayed" | "historical" | "unavailable";
-  } | null;
-  sector_performance: Array<{
-    sector: string;
-    average_daily_return: number;
-    instrument_count: number;
-    latest_trade_date: string;
-  }>;
-  market_sessions: Array<{
-    exchange: "NSE" | "BSE";
-    status: string;
-    is_open: boolean | null;
-    timezone: string;
-    checked_at: string;
-    calendar_verified: boolean;
-    calendar_year: number | null;
-    calendar_source: string | null;
-    holiday_name: string | null;
-  }>;
-  feed_type: "live" | "delayed" | "historical" | "unavailable";
-  message: string;
-}
-
-export interface DataProviderHealth {
-  provider_name: string;
-  provider_kind: string;
-  status: string;
-  message: string;
-  last_checked_at: string | null;
-  last_success_at: string | null;
-  latest_data_at: string | null;
-  feed_type: "live" | "delayed" | "historical" | "unavailable";
-  latency_ms: number | null;
-}
-
-export interface AgentHealth {
-  agent_name: string;
-  role: string;
-  mode: "gemini" | "deterministic";
-  status: string;
-  ai_executed: boolean;
-  has_error: boolean;
-  last_run_at: string | null;
-}
-
-export interface FinancialNewsItem {
-  article_id: string;
-  provider_name: string;
-  canonical_url: string;
-  headline: string;
-  publisher: string;
-  published_at: string | null;
-  provider_seen_at: string | null;
-  retrieved_at: string;
-  company_id: string | null;
-  sector: string | null;
-  content_excerpt: string;
-  relevance_score: number;
-  relevance_reasons: string[];
-  article_type: "news" | "commentary" | "opinion" | "unknown";
-  sentiment_label: "positive" | "neutral" | "negative" | "mixed" | "unknown";
-  verification_state: "verified" | "partially_verified" | "unverified" | "flagged";
-  duplicate_of: string | null;
-  is_stale: number;
-  language: string | null;
-}
-
-export interface ModelForecast {
-  model_forecast_id: string;
-  model_run_id: string | null;
-  instrument_id: string;
-  company_id: string;
-  exchange: string;
-  symbol: string;
-  company_name: string;
-  forecast_at: string;
-  target_date: string;
-  horizon_sessions: 1 | 5 | 20;
-  prob_rise: number;
-  prob_stable: number;
-  prob_fall: number;
-  source_max_timestamp: string;
-  confidence: number;
-  rationale: string;
-  model_name: string;
-  model_version: string;
-  test_brier_score: number | null;
-  test_calibration_error: number | null;
-  feature_summary: Record<string, number>;
-  evaluation_metadata: Record<string, unknown>;
-}
-
 export interface CompanySummary {
   company_id: string;
   code: string;
@@ -413,22 +453,7 @@ export interface CompanySummary {
 
 export interface CompanyDetail {
   company: CompanySummary;
-  market_instruments: Array<{
-    instrument_id: string;
-    exchange: "NSE" | "BSE";
-    symbol: string;
-    company_name: string;
-    currency: "INR";
-    mapping_source: string;
-    mapping_verified: number;
-    is_primary: number;
-    latest_trade_date: string | null;
-    latest_close: number | null;
-    provider_name: string | null;
-    source_timestamp: string | null;
-    retrieved_at: string | null;
-    feed_type: "live" | "delayed" | "historical" | "unavailable" | null;
-  }>;
+  market_instruments: IndianInstrument[];
   market_records: Array<{
     trade_date: string;
     close_price: number;
@@ -461,22 +486,6 @@ export interface ResearchSession {
   parent_research_id: string | null;
   diff_summary?: Record<string, number | string>;
   created_at: string;
-  completed_at: string | null;
-}
-
-export interface ResearchJob {
-  job_id: string;
-  company_id: string;
-  status: "queued" | "running" | "completed" | "failed";
-  result: {
-    research_id: string;
-    cached: boolean;
-    forecast_id?: string | null;
-    forecast_status?: "available" | "insufficient_data";
-  } | null;
-  error_message: string | null;
-  created_at: string;
-  started_at: string | null;
   completed_at: string | null;
 }
 

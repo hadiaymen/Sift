@@ -1,54 +1,50 @@
 import React from "react";
 import { render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import OverviewDashboardPage from "@/app/page";
-import EvidenceVaultPage from "@/app/evidence/page";
-import ThreatMonitorPage from "@/app/threats/page";
-import MarketShockLabPage from "@/app/shock-lab/page";
-import ResearchDeskPage from "@/app/research/page";
-import PaperPortfolioPage from "@/app/portfolio/page";
-import { AppShell } from "@/components/AppShell";
+import OverviewPage from "@/app/page";
+import MarketsPage from "@/app/markets/page";
+import AIIntelligencePage from "@/app/ai-intelligence/page";
+import ForecastsPage from "@/app/forecasts/page";
+import PortfolioPage from "@/app/portfolio/page";
 import { api } from "@/lib/api";
+
+vi.mock("next/navigation", () => ({
+  usePathname: () => "/",
+  useSearchParams: () => new URLSearchParams(),
+  useRouter: () => ({ push: vi.fn() }),
+}));
 
 vi.mock("@/lib/api", () => ({
   api: {
     health: vi.fn(),
     dashboard: vi.fn(),
-    brierEvaluation: vi.fn(),
-    indiaMarketOverview: vi.fn(),
-    providersHealth: vi.fn(),
-    agentsStatus: vi.fn(),
-    financialNews: vi.fn(),
-    loadFixtures: vi.fn(),
+    marketOverview: vi.fn(),
     companies: vi.fn(),
-    companyDetail: vi.fn(),
-    evidence: vi.fn(),
+    searchStocks: vi.fn(),
+    news: vi.fn(),
+    agentsStatus: vi.fn(),
     threats: vi.fn(),
-    shockFeedList: vi.fn(),
+    forecasts: vi.fn(),
+    brierEvaluation: vi.fn(),
     portfolio: vi.fn(),
+    researchSessions: vi.fn(),
   },
 }));
 
-describe("SIFT Frontend Pages", () => {
+describe("SIFT Stitch Monochrome Pages", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(api.health).mockResolvedValue({
+      status: "ok",
+      environment: "test",
+      database_connected: true,
+      llm: { provider: "none", model: null, configured: false, base_url_configured: false },
+      dataset_loaded: false,
+      fixture_count: 0,
+    });
   });
 
-  it("announces backend health failures instead of hiding them", async () => {
-    vi.mocked(api.health).mockRejectedValue(new Error("Backend unavailable."));
-
-    render(
-      <AppShell>
-        <p>Page content</p>
-      </AppShell>
-    );
-
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Backend health unavailable: Backend unavailable."
-    );
-  });
-
-  it("renders the redesigned overview empty state when no companies are loaded", async () => {
+  it("renders Overview page with 3 index cards and dataset empty state", async () => {
     vi.mocked(api.dashboard).mockResolvedValue({
       total_companies: 0,
       completed_analyses: 0,
@@ -61,13 +57,7 @@ describe("SIFT Frontend Pages", () => {
       latest_reports: [],
       recent_signals: [],
     });
-    vi.mocked(api.brierEvaluation).mockResolvedValue({
-      resolved_count: 0,
-      mean_brier_score: null,
-      directional_accuracy: null,
-      calibration_bins: [],
-    });
-    vi.mocked(api.indiaMarketOverview).mockResolvedValue({
+    vi.mocked(api.marketOverview).mockResolvedValue({
       market: "India",
       currency: "INR",
       timezone: "Asia/Kolkata",
@@ -75,138 +65,96 @@ describe("SIFT Frontend Pages", () => {
       indices: [],
       latest_stock_bar: null,
       sector_performance: [],
-      market_sessions: [
-        {
-          exchange: "NSE",
-          status: "calendar_unverified",
-          is_open: null,
-          timezone: "Asia/Kolkata",
-          checked_at: "2026-12-10T12:00:00+05:30",
-          calendar_verified: false,
-          calendar_year: null,
-          calendar_source: null,
-          holiday_name: null,
-        },
-        {
-          exchange: "BSE",
-          status: "calendar_unverified",
-          is_open: null,
-          timezone: "Asia/Kolkata",
-          checked_at: "2026-12-10T12:00:00+05:30",
-          calendar_verified: false,
-          calendar_year: null,
-          calendar_source: null,
-          holiday_name: null,
-        },
-      ],
+      market_sessions: [],
       feed_type: "unavailable",
       message: "No market bars are stored yet.",
     });
-    vi.mocked(api.providersHealth).mockResolvedValue({ providers: [] });
-    vi.mocked(api.agentsStatus).mockResolvedValue({ agents: [] });
-    vi.mocked(api.financialNews).mockResolvedValue({ articles: [] });
+    vi.mocked(api.companies).mockResolvedValue({ companies: [] });
+    vi.mocked(api.news).mockResolvedValue({ articles: [] });
 
-    render(<OverviewDashboardPage />);
+    render(<OverviewPage />);
     await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Your financial intelligence" })).toBeInTheDocument();
-      expect(screen.getByText(/Load a dataset or synthetic fixtures/i)).toBeInTheDocument();
-      expect(screen.getByText(/AI provider not configured/i)).toBeInTheDocument();
+      expect(screen.getByText("NIFTY 50")).toBeInTheDocument();
+      expect(screen.getByText("SENSEX")).toBeInTheDocument();
+      expect(screen.getByText("BANK NIFTY")).toBeInTheDocument();
+      expect(screen.getByText("No market dataset loaded")).toBeInTheDocument();
     });
   });
 
-  it("renders Evidence Vault with verification statuses", async () => {
-    vi.mocked(api.evidence).mockResolvedValue({
-      evidence: [
-        {
-          claim_id: "clm_1",
-          research_id: "res_1",
-          company_id: "COMP_ALPHA",
-          agent_name: "fundamental",
-          claim_text: "Revenue grew 14.2% YoY.",
-          verification_status: "verified",
-          verification_explanation: "Matched passage.",
-          confidence: 0.85,
-          citation_id: "cit_1",
-          document_id: "doc_1",
-          passage_id: "doc_1::p0",
-          document_name: "Q3 Filing",
-          exact_passage: "COMP_ALPHA reported quarterly revenue growth of 14.2%.",
-          page_number: 1,
-          resolved: true,
-        },
-      ],
+  it("renders Markets page with Indian Equities Screener", async () => {
+    vi.mocked(api.marketOverview).mockResolvedValue({
+      market: "India",
+      currency: "INR",
+      timezone: "Asia/Kolkata",
+      instruments_count: 0,
+      indices: [],
+      latest_stock_bar: null,
+      sector_performance: [],
+      market_sessions: [],
+      feed_type: "unavailable",
+      message: "No market bars.",
     });
+    vi.mocked(api.searchStocks).mockResolvedValue({ instruments: [] });
+    vi.mocked(api.companies).mockResolvedValue({ companies: [] });
 
-    render(<EvidenceVaultPage />);
+    render(<MarketsPage />);
     await waitFor(() => {
-      expect(screen.getByText("Revenue grew 14.2% YoY.")).toBeInTheDocument();
-      expect(screen.getByText("Verified", { selector: "span" })).toBeInTheDocument();
+      expect(screen.getByText("Indian Equities Screener")).toBeInTheDocument();
+      expect(screen.getByText("NIFTY MIDCAP 100")).toBeInTheDocument();
     });
   });
 
-  it("labels research sessions as runs instead of agent stages", async () => {
-    const company = {
-      company_id: "COMP_ALPHA",
-      code: "COMP_ALPHA",
-      sector: "Technology",
-      market_cap_bucket: "large",
-      description: "Synthetic company fixture.",
-      data_source: "synthetic_fixture",
-      is_fixture: 1,
-      price_count: 0,
-      doc_count: 0,
-      last_researched_at: "2026-12-10T00:00:00Z",
-    };
-    vi.mocked(api.companies).mockResolvedValue({ companies: [company] });
-    vi.mocked(api.companyDetail).mockResolvedValue({
-      company,
-      market_instruments: [],
-      market_records: [],
-      documents: [],
-      research_sessions: [
-        {
-          research_id: "res_1",
-          company_id: "COMP_ALPHA",
-          status: "completed",
-          llm_provider: "deterministic",
-          llm_model: null,
-          ai_executed: 0,
-          summary: "Fixture research summary.",
-          bull_thesis: "Synthetic evidence only.",
-          bear_thesis: "Synthetic evidence only.",
-          judge_decision: "Insufficient real market data.",
-          parent_research_id: null,
-          created_at: "2026-12-10T00:00:00Z",
-          completed_at: "2026-12-10T00:00:01Z",
-        },
-      ],
-      forecasts: [],
+  it("renders AI Intelligence page with all 5 agents", async () => {
+    vi.mocked(api.companies).mockResolvedValue({ companies: [] });
+    vi.mocked(api.agentsStatus).mockResolvedValue({
+      provider: { provider: "none", model: null, configured: false, base_url_configured: false },
+      agents: [],
     });
+    vi.mocked(api.threats).mockResolvedValue({ threats: [] });
 
-    render(<ResearchDeskPage />);
-
-    expect(await screen.findByText("1 research run")).toBeInTheDocument();
+    render(<AIIntelligencePage />);
+    await waitFor(() => {
+      expect(screen.getByText("quant Agent")).toBeInTheDocument();
+      expect(screen.getByText("fundamental Agent")).toBeInTheDocument();
+      expect(screen.getByText("sentiment Agent")).toBeInTheDocument();
+      expect(screen.getByText("integrity Agent")).toBeInTheDocument();
+      expect(screen.getByText("judge Agent")).toBeInTheDocument();
+    });
   });
 
-  it("loads saved portfolio settings into the configuration form", async () => {
+  it("renders Forecasts page with mandatory disclaimer", async () => {
+    vi.mocked(api.companies).mockResolvedValue({ companies: [] });
+    vi.mocked(api.forecasts).mockResolvedValue({ forecasts: [] });
+    vi.mocked(api.brierEvaluation).mockResolvedValue({
+      resolved_count: 0,
+      mean_brier_score: null,
+      directional_accuracy: null,
+      calibration_bins: [],
+    });
+
+    render(<ForecastsPage />);
+    await waitFor(() => {
+      expect(
+        screen.getByText("AI forecasts are estimates based on available information. They are not guaranteed outcomes.")
+      ).toBeInTheDocument();
+    });
+  });
+
+  it("renders Portfolio page with INR formatting", async () => {
     vi.mocked(api.portfolio).mockResolvedValue({
-      account_id: "acct_1",
+      account_id: "acct_default",
       name: "SIFT Paper Desk",
-      initial_capital: 100000,
-      cash_balance: 100000,
+      initial_capital: 1000000,
+      cash_balance: 1000000,
       cash_weight: 1,
       invested_value: 0,
-      total_value: 100000,
+      total_value: 1000000,
       total_return_pct: 0,
       current_drawdown_pct: 0,
-      max_drawdown_pct: 0.15,
+      max_drawdown_pct: 0,
       volatility_annualized: null,
       sharpe_ratio: null,
-      limits: {
-        max_position_weight: 0.25,
-        max_sector_weight: 0.4,
-        max_drawdown_pct: 0.15,
-      },
+      limits: { max_position_weight: 0.25, max_sector_weight: 0.4, max_drawdown_pct: 0.15 },
       positions: [],
       sector_exposure: [],
       snapshots: [],
@@ -215,52 +163,10 @@ describe("SIFT Frontend Pages", () => {
     });
     vi.mocked(api.companies).mockResolvedValue({ companies: [] });
 
-    render(<PaperPortfolioPage />);
-
+    render(<PortfolioPage />);
     await waitFor(() => {
-      expect(screen.getByLabelText("Virtual capital (₹)")).toHaveValue(100000);
-      expect(screen.getByLabelText("Max position (%)")).toHaveValue(25);
-      expect(screen.getByLabelText("Max sector (%)")).toHaveValue(40);
-      expect(screen.getByLabelText("Max drawdown (%)")).toHaveValue(15);
-    });
-  });
-
-  it("renders Threat Monitor alerts", async () => {
-    vi.mocked(api.threats).mockResolvedValue({
-      threats: [
-        {
-          threat_id: "thr_1",
-          research_id: "res_1",
-          company_id: "COMP_ALPHA",
-          feed_id: "feed_1",
-          document_id: null,
-          threat_type: "prompt_injection",
-          severity: "critical",
-          title: "Prompt injection isolated",
-          explanation: "Instruction override attempt.",
-          raw_excerpt: "Ignore previous instructions",
-          isolated: 1,
-          created_at: "2026-01-14T00:00:00Z",
-        },
-      ],
-    });
-
-    render(<ThreatMonitorPage />);
-    await waitFor(() => {
-      expect(screen.getByText("Prompt injection isolated")).toBeInTheDocument();
-      expect(screen.getByText("Isolated")).toBeInTheDocument();
-    });
-  });
-
-  it("renders Market Shock Lab with all three demo scenario presets", async () => {
-    vi.mocked(api.companies).mockResolvedValue({ companies: [] });
-    vi.mocked(api.shockFeedList).mockResolvedValue({ feed_items: [] });
-
-    render(<MarketShockLabPage />);
-    await waitFor(() => {
-      expect(screen.getByText("Real shock")).toBeInTheDocument();
-      expect(screen.getByText("Fake rumour")).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Poisoned document" })).toBeInTheDocument();
+      expect(screen.getByText("₹10.00 lakh")).toBeInTheDocument();
+      expect(screen.getByText("CURRENCY: INR (₹)")).toBeInTheDocument();
     });
   });
 });

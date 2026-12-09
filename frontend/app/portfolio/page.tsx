@@ -1,37 +1,29 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { AlertTriangle, BriefcaseBusiness, CheckCircle2 } from "lucide-react";
 import { api, CompanySummary, PortfolioSummary } from "@/lib/api";
-import { Card, ErrorBanner, PageHeader, StatusBadge } from "@/components/ui";
+import { formatINR, formatINRCompact, formatIST } from "@/lib/format";
+import { StitchShell } from "@/components/StitchShell";
 
-const formatRupees = (value: number) =>
-  `₹${value.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
-
-export default function PaperPortfolioPage() {
+export default function PortfolioPage() {
   const [portfolio, setPortfolio] = useState<PortfolioSummary | null>(null);
   const [companies, setCompanies] = useState<CompanySummary[]>([]);
-  const [error, setError] = useState<string | null>(null);
+  const [tradeModalOpen, setTradeModalOpen] = useState(false);
+
   const [tradeCompany, setTradeCompany] = useState("");
   const [tradeAction, setTradeAction] = useState<"buy" | "sell">("buy");
-  const [tradeQty, setTradeQty] = useState("50");
-  const [capitalInput, setCapitalInput] = useState("1000000");
-  const [maxPosPct, setMaxPosPct] = useState("25");
-  const [maxSecPct, setMaxSecPct] = useState("40");
-  const [maxDdPct, setMaxDdPct] = useState("15");
+  const [tradeQty, setTradeQty] = useState("25");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
     try {
       setError(null);
-      const [summary, companyResult] = await Promise.all([api.portfolio(), api.companies()]);
-      setPortfolio(summary);
-      setCapitalInput(String(summary.initial_capital));
-      setMaxPosPct(String(summary.limits.max_position_weight * 100));
-      setMaxSecPct(String(summary.limits.max_sector_weight * 100));
-      setMaxDdPct(String(summary.limits.max_drawdown_pct * 100));
-      setCompanies(companyResult.companies);
-      if (!tradeCompany && companyResult.companies.length > 0) {
-        setTradeCompany(companyResult.companies[0].company_id);
+      const [pf, comp] = await Promise.all([api.portfolio(), api.companies()]);
+      setPortfolio(pf);
+      setCompanies(comp.companies);
+      if (!tradeCompany && comp.companies.length > 0) {
+        setTradeCompany(comp.companies[0].company_id);
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to load paper portfolio.");
@@ -46,284 +38,334 @@ export default function PaperPortfolioPage() {
     e.preventDefault();
     if (!tradeCompany) return;
     try {
+      setBusy(true);
       setError(null);
-      setPortfolio(await api.tradePortfolio({
+      const updated = await api.tradePortfolio({
         company_id: tradeCompany,
         action: tradeAction,
         quantity: Number(tradeQty),
-      }));
+      });
+      setPortfolio(updated);
+      setTradeModalOpen(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Trade rejected by risk engine.");
+      setError(err instanceof Error ? err.message : "Order rejected by backend risk engine.");
+    } finally {
+      setBusy(false);
     }
   };
 
-  const handleConfigure = async (e: React.FormEvent) => {
-    e.preventDefault();
-    try {
-      setError(null);
-      setPortfolio(await api.configurePortfolio({
-        name: "SIFT Paper Desk",
-        initial_capital: Number(capitalInput),
-        max_position_weight: Number(maxPosPct) / 100,
-        max_sector_weight: Number(maxSecPct) / 100,
-        max_drawdown_pct: Number(maxDdPct) / 100,
-      }));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to configure portfolio.");
-    }
-  };
+  const totalPnl = portfolio
+    ? portfolio.total_value - portfolio.initial_capital
+    : 0;
 
   return (
-    <div>
-      <PageHeader
-        title="Practice Portfolio"
-        subtitle="Explore investment decisions without real money."
-        actions={
-          <span role="note" className="inline-flex items-center gap-2 rounded-full border border-[#8EB69B]/35 bg-[#235347] px-4 py-2 text-xs font-medium text-[#DAF1DE]">
-            <BriefcaseBusiness className="h-4 w-4 text-[#8EB69B]" aria-hidden="true" />
-            Simulated paper portfolio · No real trades
+    <StitchShell
+      title="Portfolio"
+      subtitle="SIMULATED PAPER DESK • INDIAN RUPEE (INR)"
+      headerRight={
+        <div className="flex items-center gap-3">
+          <span className="font-mono text-mono-sm px-3 py-1.5 rounded-full bg-surface-charcoal border border-divider text-pure-white">
+            CURRENCY: INR (₹)
           </span>
-        }
-      />
-      {error && <ErrorBanner message={error} />}
+          <button
+            type="button"
+            onClick={() => setTradeModalOpen(true)}
+            disabled={companies.length === 0}
+            className="px-4 py-2 rounded-button bg-primary text-on-primary font-label text-label-lg hover:bg-pure-white disabled:opacity-50"
+          >
+            Simulate Order
+          </button>
+        </div>
+      }
+    >
+      {error && (
+        <div role="alert" className="rounded-card bg-surface-charcoal border border-border p-4 text-body-sm text-pure-white">
+          {error}
+        </div>
+      )}
+
+      {portfolio?.warnings?.length ? (
+        <div className="rounded-card bg-surface-charcoal border border-border p-4 font-body text-body-sm text-pure-white">
+          <strong>Risk Warnings:</strong> {portfolio.warnings.join(" • ")}
+        </div>
+      ) : null}
 
       {portfolio && (
-        <div className="flex flex-col gap-6">
-          {portfolio.warnings.length > 0 && (
-            <div className="rounded-2xl border border-[#FBBF24]/30 bg-[#FBBF24]/10 p-4 text-sm text-[#FBBF24]">
-              <div className="flex items-center gap-2 font-semibold">
-                <AlertTriangle className="h-4 w-4" aria-hidden="true" />
-                Risk warnings
-              </div>
-              <ul className="mt-2 list-disc space-y-1 pl-5 text-xs leading-5">
-                {portfolio.warnings.map((warning, index) => <li key={index}>{warning}</li>)}
-              </ul>
-            </div>
-          )}
+        <>
+          {/* Top 4 Modular Summary Cards */}
+          <section
+            aria-label="Portfolio Summary"
+            className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 items-stretch"
+          >
+            <article className="rounded-card bg-surface-highlight text-on-surface-highlight p-5 border border-pure-white/40 flex flex-col justify-between gap-2">
+              <span className="font-mono text-mono-sm text-text-muted-light">
+                TOTAL PORTFOLIO VALUE
+              </span>
+              <p className="font-display text-headline-lg tabular-nums">
+                {formatINRCompact(portfolio.total_value)}
+              </p>
+              <span className="font-mono text-mono-sm text-text-muted-light tabular-nums">
+                {formatINR(portfolio.total_value)}
+              </span>
+            </article>
 
-          <section aria-label="Portfolio summary" className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {[
-              { label: "Virtual portfolio value", value: formatRupees(portfolio.total_value), detail: `${(portfolio.total_return_pct * 100).toFixed(2)}% overall performance`, tone: "text-[#DAF1DE]" },
-              { label: "Available virtual cash", value: formatRupees(portfolio.cash_balance), detail: `${(portfolio.cash_weight * 100).toFixed(1)}% available`, tone: "text-[#DAF1DE]" },
-              { label: "How much it has fallen", value: `${(portfolio.current_drawdown_pct * 100).toFixed(2)}%`, detail: `Maximum allowed: ${(portfolio.limits.max_drawdown_pct * 100).toFixed(0)}%`, tone: portfolio.current_drawdown_pct > 0.08 ? "text-[#F87171]" : "text-[#DAF1DE]" },
-              { label: "Risk level", value: portfolio.warnings.length > 0 ? "Review" : "Within limits", detail: `${portfolio.positions.length} active holdings`, tone: portfolio.warnings.length > 0 ? "text-[#FBBF24]" : "text-[#4ADE80]" },
-            ].map((item) => (
-              <article key={item.label} className="liquid-glass flex min-h-36 flex-col justify-between rounded-[28px] border border-[#8EB69B]/20 p-5 sm:p-6">
-                <span className="text-sm text-[#8EB69B]">{item.label}</span>
-                <div>
-                  <p className={`mt-3 text-2xl font-bold tabular-nums sm:text-3xl ${item.tone}`}>{item.value}</p>
-                  <p className="mt-1 text-xs text-[#8EB69B]">{item.detail}</p>
-                </div>
-              </article>
-            ))}
+            <article className="rounded-card bg-surface-raised text-on-surface-raised p-5 border border-pure-white/30 flex flex-col justify-between gap-2">
+              <span className="font-mono text-mono-sm text-text-muted-light">
+                INVESTED AMOUNT
+              </span>
+              <p className="font-display text-headline-lg tabular-nums">
+                {formatINR(portfolio.invested_value, { decimals: 0 })}
+              </p>
+              <span className="font-mono text-mono-sm text-text-muted-light">
+                Across {portfolio.positions.length} equity position(s)
+              </span>
+            </article>
+
+            <article className="rounded-card bg-surface-raised text-on-surface-raised p-5 border border-pure-white/30 flex flex-col justify-between gap-2">
+              <span className="font-mono text-mono-sm text-text-muted-light">
+                AVAILABLE CASH
+              </span>
+              <p className="font-display text-headline-lg tabular-nums">
+                {formatINR(portfolio.cash_balance, { decimals: 0 })}
+              </p>
+              <span className="font-mono text-mono-sm text-text-muted-light">
+                Cash Weight: {(portfolio.cash_weight * 100).toFixed(1)}%
+              </span>
+            </article>
+
+            <article className="rounded-card bg-surface-charcoal text-pure-white p-5 border border-divider flex flex-col justify-between gap-2">
+              <span className="font-mono text-mono-sm text-text-secondary">
+                TOTAL PROFIT &amp; LOSS
+              </span>
+              <p className="font-display text-headline-lg tabular-nums">
+                {totalPnl >= 0 ? `▲ ${formatINR(totalPnl, { decimals: 0, signed: true })}` : `▼ ${formatINR(totalPnl, { decimals: 0 })}`}
+              </p>
+              <span className="font-mono text-mono-sm text-pure-white tabular-nums">
+                {(portfolio.total_return_pct * 100).toFixed(2)}% Overall • DD {(portfolio.current_drawdown_pct * 100).toFixed(2)}%
+              </span>
+            </article>
           </section>
 
-          <section className="grid grid-cols-1 gap-5 rounded-[32px] bg-[#DAF1DE] p-5 text-[#051F20] shadow-2xl sm:p-7 lg:grid-cols-12">
-            <div className="flex flex-col gap-6 lg:col-span-7">
-              <div>
-                <h2 className="mb-4 text-xl font-semibold">Current holdings</h2>
-                {portfolio.positions.length === 0 ? (
-                  <p className="rounded-2xl bg-[#C5E6CB]/70 p-4 text-sm text-[#235347]">
-                    No open positions. Your portfolio is currently held in virtual cash.
-                  </p>
-                ) : (
-                  <div className="flex flex-col gap-2">
-                    {portfolio.positions.map((position) => {
-                      const overLimit = position.weight > portfolio.limits.max_position_weight;
-                      return (
-                        <article
-                          key={position.position_id}
-                          className={`flex flex-col justify-between gap-3 rounded-2xl p-4 sm:flex-row sm:items-center ${
-                            overLimit ? "bg-[#051F20] text-[#DAF1DE]" : "bg-[#C5E6CB]/75 text-[#051F20]"
-                          }`}
-                        >
-                          <div>
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="font-semibold">{position.company_id}</span>
-                              {overLimit && <StatusBadge status="warning" label="Above position limit" />}
-                            </div>
-                            <p className={`mt-1 text-xs ${overLimit ? "text-[#8EB69B]" : "text-[#235347]"}`}>
-                              {position.quantity} virtual units · {position.sector} · {(position.weight * 100).toFixed(1)}% allocation
-                            </p>
-                          </div>
-                          <div className="sm:text-right">
-                            <p className="font-semibold tabular-nums">{formatRupees(position.market_value)}</p>
-                            <p className={`mt-1 text-xs tabular-nums ${position.unrealized_pnl_pct >= 0 ? "text-[#15803D]" : "text-[#B91C1C]"}`}>
-                              {position.unrealized_pnl_pct >= 0 ? "+" : ""}{(position.unrealized_pnl_pct * 100).toFixed(2)}%
-                            </p>
-                          </div>
-                        </article>
-                      );
-                    })}
-                  </div>
-                )}
+          {/* Holdings Table + Asset Distribution & Stress Scenarios */}
+          <section className="grid grid-cols-1 xl:grid-cols-12 gap-4 md:gap-5 items-stretch">
+            <article className="xl:col-span-8 rounded-container bg-surface-charcoal border border-divider p-5 md:p-6 flex flex-col gap-4">
+              <div className="flex items-center justify-between">
+                <h2 className="font-headline text-title-md text-pure-white">Holdings</h2>
+                <span className="font-mono text-mono-sm text-text-secondary">
+                  MAX POS {(portfolio.limits.max_position_weight * 100).toFixed(0)}% • MAX SECTOR {(portfolio.limits.max_sector_weight * 100).toFixed(0)}%
+                </span>
               </div>
 
-              <div>
-                <h2 className="mb-3 text-xl font-semibold">Portfolio history</h2>
-                {portfolio.snapshots.length === 0 ? (
-                  <p className="rounded-2xl bg-[#C5E6CB]/70 p-4 text-sm text-[#235347]">No portfolio snapshots are available yet.</p>
-                ) : (
-                  <ul className="flex flex-col gap-2">
-                    {portfolio.snapshots.slice(-4).reverse().map((snapshot) => (
-                      <li key={snapshot.snapshot_date} className="flex items-center justify-between gap-3 rounded-xl bg-[#C5E6CB]/70 px-4 py-3 text-sm text-[#235347]">
-                        <span>{snapshot.snapshot_date}</span>
-                        <span className="font-mono tabular-nums">{formatRupees(snapshot.total_value)}</span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
+              <div className="w-full overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-divider text-text-secondary">
+                      <th scope="col" className="py-3 pr-4 font-label text-label-sm uppercase">
+                        Stock
+                      </th>
+                      <th scope="col" className="py-3 px-4 font-label text-label-sm uppercase text-right">
+                        Qty
+                      </th>
+                      <th scope="col" className="py-3 px-4 font-label text-label-sm uppercase text-right">
+                        Avg Price
+                      </th>
+                      <th scope="col" className="py-3 px-4 font-label text-label-sm uppercase text-right">
+                        Current Value
+                      </th>
+                      <th scope="col" className="py-3 pl-4 font-label text-label-sm uppercase text-right">
+                        P&amp;L
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-divider">
+                    {portfolio.positions.length > 0 ? (
+                      portfolio.positions.map((pos) => (
+                        <tr key={pos.position_id}>
+                          <td className="py-3.5 pr-4 font-mono text-mono-md text-pure-white">
+                            {pos.company_id}
+                          </td>
+                          <td className="py-3.5 px-4 font-mono text-mono-md text-text-secondary text-right tabular-nums">
+                            {pos.quantity}
+                          </td>
+                          <td className="py-3.5 px-4 font-mono text-mono-md text-text-secondary text-right tabular-nums">
+                            {formatINR(pos.avg_cost)}
+                          </td>
+                          <td className="py-3.5 px-4 font-mono text-mono-md text-pure-white text-right tabular-nums">
+                            {formatINR(pos.market_value, { decimals: 0 })}
+                          </td>
+                          <td className="py-3.5 pl-4 font-mono text-mono-md text-pure-white text-right tabular-nums">
+                            {pos.unrealized_pnl >= 0
+                              ? `▲ ${formatINR(pos.unrealized_pnl, { decimals: 0, signed: true })}`
+                              : `▼ ${formatINR(pos.unrealized_pnl, { decimals: 0 })}`}
+                          </td>
+                        </tr>
+                      ))
+                    ) : (
+                      <tr>
+                        <td colSpan={5} className="py-6 text-center font-body text-body-sm text-text-secondary">
+                          No open equity holdings. Portfolio is 100% cash.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
               </div>
+            </article>
 
-              <form onSubmit={handleTrade} className="rounded-[24px] bg-[#051F20] p-5 text-[#DAF1DE]">
-                <h3 className="mb-4 text-lg font-semibold">Practice a transaction</h3>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                  <div>
-                    <label htmlFor="trade-company" className="mb-1.5 block text-xs text-[#8EB69B]">Company</label>
-                    <select
-                      id="trade-company"
-                      value={tradeCompany}
-                      onChange={(e) => setTradeCompany(e.target.value)}
-                      className="w-full rounded-xl border border-[#8EB69B]/25 bg-[#0B2B26] px-3 py-2.5 text-sm text-[#DAF1DE]"
-                    >
-                      {companies.map((company) => (
-                        <option key={company.company_id} value={company.company_id}>{company.code} · {company.sector}</option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label htmlFor="trade-action" className="mb-1.5 block text-xs text-[#8EB69B]">Action</label>
-                    <select
-                      id="trade-action"
-                      value={tradeAction}
-                      onChange={(e) => setTradeAction(e.target.value as "buy" | "sell")}
-                      className="w-full rounded-xl border border-[#8EB69B]/25 bg-[#0B2B26] px-3 py-2.5 text-sm text-[#DAF1DE]"
-                    >
-                      <option value="buy">Buy</option>
-                      <option value="sell">Sell</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label htmlFor="trade-qty" className="mb-1.5 block text-xs text-[#8EB69B]">Quantity</label>
-                    <input
-                      id="trade-qty"
-                      type="number"
-                      min="1"
-                      step="1"
-                      required
-                      value={tradeQty}
-                      onChange={(e) => setTradeQty(e.target.value)}
-                      className="w-full rounded-xl border border-[#8EB69B]/25 bg-[#0B2B26] px-3 py-2.5 text-sm text-[#DAF1DE]"
-                    />
-                  </div>
-                </div>
-                <button
-                  type="submit"
-                  disabled={!tradeCompany}
-                  className="mt-4 w-full rounded-full bg-[#DAF1DE] py-3 text-sm font-semibold text-[#051F20] transition-transform hover:-translate-y-0.5 disabled:opacity-50"
-                >
-                  Execute simulated order
-                </button>
-              </form>
-            </div>
-
-            <aside className="flex flex-col gap-5 rounded-[24px] border border-[#8EB69B]/20 bg-[#051F20] p-5 text-[#DAF1DE] lg:col-span-5 lg:p-6">
-              <div>
-                <h2 className="text-xl font-semibold">Allocation &amp; risk limits</h2>
-                <p className="mt-1 text-sm text-[#8EB69B]">Current position weights against configured caps</p>
-              </div>
-              {portfolio.positions.length === 0 ? (
-                <p className="text-sm text-[#8EB69B]">Position allocations will appear here after a practice trade.</p>
-              ) : (
-                <div className="flex flex-col gap-4">
-                  {portfolio.positions.map((position) => (
-                    <div key={position.position_id}>
-                      <div className="mb-1.5 flex justify-between gap-2 text-xs">
-                        <span>{position.company_id}</span>
-                        <span className="font-mono text-[#8EB69B]">
-                          {(position.weight * 100).toFixed(1)}% / {(portfolio.limits.max_position_weight * 100).toFixed(0)}% max
-                        </span>
+            {/* Asset Distribution + Stress Scenarios */}
+            <div className="xl:col-span-4 flex flex-col gap-4 md:gap-5">
+              <article className="rounded-container bg-surface-raised text-on-surface-raised border border-pure-white/30 p-5 flex flex-col gap-4">
+                <h2 className="font-headline text-title-md text-on-surface-raised">
+                  Asset Distribution
+                </h2>
+                <div className="flex flex-col gap-3">
+                  {portfolio.sector_exposure.map((sec) => (
+                    <div key={sec.sector}>
+                      <div className="flex justify-between font-mono text-mono-sm mb-1">
+                        <span>{sec.sector}</span>
+                        <span className="tabular-nums">{(sec.weight * 100).toFixed(1)}%</span>
                       </div>
-                      <div
-                        role="progressbar"
-                        aria-label={`${position.company_id} allocation`}
-                        aria-valuenow={position.weight * 100}
-                        aria-valuemin={0}
-                        aria-valuemax={portfolio.limits.max_position_weight * 100}
-                        className="h-2 overflow-hidden rounded-full bg-[#163832]"
-                      >
+                      <div className="w-full h-2.5 rounded-full bg-surface/20 overflow-hidden">
                         <div
-                          className={`h-full rounded-full ${position.weight > portfolio.limits.max_position_weight ? "bg-[#FBBF24]" : "bg-[#4ADE80]"}`}
-                          style={{ width: `${Math.min(position.weight / portfolio.limits.max_position_weight, 1) * 100}%` }}
+                          className="h-full bg-surface rounded-full"
+                          style={{ width: `${Math.min(100, sec.weight * 100)}%` }}
                         />
                       </div>
                     </div>
                   ))}
-                </div>
-              )}
-              <div className="flex items-center gap-2 border-t border-[#8EB69B]/15 pt-4 text-sm">
-                {portfolio.warnings.length > 0 ? (
-                  <AlertTriangle className="h-4 w-4 text-[#FBBF24]" aria-hidden="true" />
-                ) : (
-                  <CheckCircle2 className="h-4 w-4 text-[#4ADE80]" aria-hidden="true" />
-                )}
-                <span>{portfolio.warnings.length > 0 ? `${portfolio.warnings.length} risk warnings` : "No active risk warnings"}</span>
-              </div>
-
-              <form onSubmit={handleConfigure} className="border-t border-[#8EB69B]/15 pt-4">
-                <h3 className="mb-3 font-semibold">Configure risk limits</h3>
-                <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label htmlFor="cfg-cap" className="mb-1 block text-xs text-[#8EB69B]">Virtual capital (₹)</label>
-                    <input id="cfg-cap" type="number" min="1000" value={capitalInput} onChange={(e) => setCapitalInput(e.target.value)} className="w-full rounded-xl border border-[#8EB69B]/25 bg-[#0B2B26] px-3 py-2 text-sm text-[#DAF1DE]" />
-                  </div>
-                  <div>
-                    <label htmlFor="cfg-pos" className="mb-1 block text-xs text-[#8EB69B]">Max position (%)</label>
-                    <input id="cfg-pos" type="number" min="1" max="100" value={maxPosPct} onChange={(e) => setMaxPosPct(e.target.value)} className="w-full rounded-xl border border-[#8EB69B]/25 bg-[#0B2B26] px-3 py-2 text-sm text-[#DAF1DE]" />
-                  </div>
-                  <div>
-                    <label htmlFor="cfg-sec" className="mb-1 block text-xs text-[#8EB69B]">Max sector (%)</label>
-                    <input id="cfg-sec" type="number" min="1" max="100" value={maxSecPct} onChange={(e) => setMaxSecPct(e.target.value)} className="w-full rounded-xl border border-[#8EB69B]/25 bg-[#0B2B26] px-3 py-2 text-sm text-[#DAF1DE]" />
-                  </div>
-                  <div>
-                    <label htmlFor="cfg-dd" className="mb-1 block text-xs text-[#8EB69B]">Max drawdown (%)</label>
-                    <input id="cfg-dd" type="number" min="1" max="100" value={maxDdPct} onChange={(e) => setMaxDdPct(e.target.value)} className="w-full rounded-xl border border-[#8EB69B]/25 bg-[#0B2B26] px-3 py-2 text-sm text-[#DAF1DE]" />
+                    <div className="flex justify-between font-mono text-mono-sm mb-1">
+                      <span>Cash &amp; Liquid</span>
+                      <span className="tabular-nums">{(portfolio.cash_weight * 100).toFixed(1)}%</span>
+                    </div>
+                    <div className="w-full h-2.5 rounded-full bg-surface/20 overflow-hidden">
+                      <div
+                        className="h-full bg-text-muted-light rounded-full"
+                        style={{ width: `${Math.min(100, portfolio.cash_weight * 100)}%` }}
+                      />
+                    </div>
                   </div>
                 </div>
-                <button type="submit" className="mt-3 w-full rounded-full border border-[#8EB69B]/30 px-4 py-2.5 text-sm font-medium text-[#DAF1DE] transition-colors hover:bg-[#163832]">
-                  Apply configuration
-                </button>
-              </form>
-            </aside>
-          </section>
+              </article>
 
-          <Card>
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="text-lg font-semibold text-[#DAF1DE]">Stress testing</h2>
-                <p className="mt-1 text-sm text-[#8EB69B]">Estimated portfolio impacts under deterministic scenarios</p>
-              </div>
-              <StatusBadge
-                status="info"
-                label={`Annual volatility: ${portfolio.volatility_annualized !== null ? `${(portfolio.volatility_annualized * 100).toFixed(1)}%` : "Insufficient observations"}`}
-              />
+              <article className="rounded-container bg-surface-charcoal border border-divider p-5 flex flex-col gap-3">
+                <h2 className="font-headline text-title-md text-pure-white">
+                  Stress Scenarios &amp; Snapshots
+                </h2>
+                <div className="flex flex-col divide-y divide-divider font-body text-body-sm">
+                  {portfolio.stress_scenarios.map((s) => (
+                    <div key={s.scenario} className="py-2.5 flex items-center justify-between gap-2">
+                      <div>
+                        <p className="font-mono text-mono-sm text-pure-white">{s.scenario}</p>
+                        <p className="text-text-secondary">
+                          Post-shock: {formatINR(s.post_shock_value, { decimals: 0 })}
+                        </p>
+                      </div>
+                      <span className="font-mono text-mono-sm text-pure-white tabular-nums">
+                        {formatINR(s.estimated_impact, { decimals: 0 })}
+                      </span>
+                    </div>
+                  ))}
+                  {portfolio.snapshots.slice(-1).map((snap, idx) => (
+                    <div key={idx} className="pt-2.5 font-mono text-mono-sm text-text-secondary">
+                      Last Snapshot: {formatIST(snap.snapshot_date)}
+                    </div>
+                  ))}
+                </div>
+              </article>
             </div>
-            {portfolio.stress_scenarios.length === 0 ? (
-              <p className="text-sm text-[#8EB69B]">Stress estimates will appear once the portfolio has market exposure.</p>
-            ) : (
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-                {portfolio.stress_scenarios.map((scenario) => (
-                  <article key={scenario.scenario} className="rounded-2xl border border-[#8EB69B]/20 bg-[#051F20]/70 p-4">
-                    <h3 className="text-sm font-medium text-[#DAF1DE]">{scenario.scenario}</h3>
-                    <p className="mt-2 text-lg font-semibold tabular-nums text-[#F87171]">{formatRupees(scenario.estimated_impact)}</p>
-                    <p className="mt-1 text-xs text-[#8EB69B]">Estimated value after shock: {formatRupees(scenario.post_shock_value)}</p>
-                  </article>
-                ))}
+          </section>
+        </>
+      )}
+
+      {/* Simulate Paper Order Modal */}
+      {tradeModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="trade-modal-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-surface/80 p-4"
+        >
+          <div className="rounded-container bg-surface-charcoal text-on-surface-charcoal border border-border p-6 max-w-md w-full shadow-2xl">
+            <header className="flex items-start justify-between gap-4 pb-4 border-b border-divider">
+              <div>
+                <h2 id="trade-modal-title" className="font-headline text-title-md text-pure-white">
+                  Simulate Paper Order
+                </h2>
+                <p className="font-body text-body-sm text-text-secondary mt-1">
+                  Validated against server-side position, sector, cash &amp; drawdown limits.
+                </p>
               </div>
-            )}
-          </Card>
+              <button
+                type="button"
+                onClick={() => setTradeModalOpen(false)}
+                aria-label="Close dialog"
+                className="inline-flex items-center justify-center w-9 h-9 rounded-full bg-surface-dark text-pure-white"
+              >
+                <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                  close
+                </span>
+              </button>
+            </header>
+            <form onSubmit={handleTrade} className="py-4 flex flex-col gap-4">
+              <div>
+                <label htmlFor="pf-company" className="block font-label text-label-sm text-text-secondary mb-1">
+                  Company
+                </label>
+                <select
+                  id="pf-company"
+                  value={tradeCompany}
+                  onChange={(e) => setTradeCompany(e.target.value)}
+                  className="w-full px-3 py-2 rounded-button bg-surface-dark border border-divider text-pure-white font-mono text-mono-sm"
+                >
+                  {companies.map((c) => (
+                    <option key={c.company_id} value={c.company_id}>
+                      {c.code} ({c.sector})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="pf-action" className="block font-label text-label-sm text-text-secondary mb-1">
+                    Side
+                  </label>
+                  <select
+                    id="pf-action"
+                    value={tradeAction}
+                    onChange={(e) => setTradeAction(e.target.value as "buy" | "sell")}
+                    className="w-full px-3 py-2 rounded-button bg-surface-dark border border-divider text-pure-white font-mono text-mono-sm"
+                  >
+                    <option value="buy">Buy</option>
+                    <option value="sell">Sell</option>
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="pf-qty" className="block font-label text-label-sm text-text-secondary mb-1">
+                    Quantity
+                  </label>
+                  <input
+                    id="pf-qty"
+                    type="number"
+                    min="1"
+                    required
+                    value={tradeQty}
+                    onChange={(e) => setTradeQty(e.target.value)}
+                    className="w-full px-3 py-2 rounded-button bg-surface-dark border border-divider text-pure-white font-mono text-mono-sm"
+                  />
+                </div>
+              </div>
+              <button
+                type="submit"
+                disabled={busy}
+                className="w-full py-2.5 rounded-button bg-primary text-on-primary font-label text-label-lg hover:bg-pure-white disabled:opacity-50"
+              >
+                {busy ? "Validating..." : "Execute Paper Order"}
+              </button>
+            </form>
+          </div>
         </div>
       )}
-    </div>
+    </StitchShell>
   );
 }

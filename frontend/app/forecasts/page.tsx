@@ -1,285 +1,358 @@
 "use client";
 
-import React, { useCallback, useContext, useEffect, useMemo, useState } from "react";
-import { ExplanationModeContext } from "@/components/AppShell";
-import { api, BrierEvaluation, ForecastItem, ModelForecast } from "@/lib/api";
-import { Card, EmptyState, ErrorBanner, PageHeader, StatusBadge } from "@/components/ui";
+import React, { useCallback, useEffect, useState } from "react";
+import {
+  CartesianGrid,
+  Line,
+  LineChart,
+  ReferenceLine,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+import { api, BrierEvaluation, CompanySummary, ForecastItem } from "@/lib/api";
+import { formatIST } from "@/lib/format";
+import { StitchShell } from "@/components/StitchShell";
 
-const OUTCOMES = [
-  { key: "prob_outperform", label: "Positive outcome", description: "Relative performance above benchmark", color: "#4ADE80" },
-  { key: "prob_neutral", label: "Neutral outcome", description: "Performance near the benchmark", color: "#8EB69B" },
-  { key: "prob_underperform", label: "Negative outcome", description: "Relative performance below benchmark", color: "#FBBF24" },
+const HORIZONS = [
+  { days: 7, label: "7D" },
+  { days: 30, label: "30D HORIZON" },
+  { days: 90, label: "90D" },
 ] as const;
 
-export default function ForecastCentrePage() {
+export default function ForecastsPage() {
+  const [horizonDays, setHorizonDays] = useState<number>(30);
+  const [companies, setCompanies] = useState<CompanySummary[]>([]);
+  const [selectedCompany, setSelectedCompany] = useState<string>("");
   const [forecasts, setForecasts] = useState<ForecastItem[]>([]);
-  const [modelForecasts, setModelForecasts] = useState<ModelForecast[]>([]);
   const [brier, setBrier] = useState<BrierEvaluation | null>(null);
+  const [chartData, setChartData] = useState<
+    Array<{ date: string; historical?: number; estimated?: number }>
+  >([]);
+  const [splitDate, setSplitDate] = useState<string>("");
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [resolvingId, setResolvingId] = useState<string | null>(null);
-  const explanationMode = useContext(ExplanationModeContext);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (cid?: string) => {
     try {
       setError(null);
-      const [forecastResult, evaluation, modelResult] = await Promise.all([
-        api.forecasts(),
+      const [compRes, fcRes, brRes] = await Promise.all([
+        api.companies(),
+        api.forecasts(cid || undefined),
         api.brierEvaluation(),
-        api.modelForecasts(),
       ]);
-      setForecasts(forecastResult.forecasts);
-      setBrier(evaluation);
-      setModelForecasts(modelResult.forecasts);
+      setCompanies(compRes.companies);
+      setForecasts(fcRes.forecasts);
+      setBrier(brRes);
+
+      const targetId = cid || fcRes.forecasts[0]?.company_id || compRes.companies[0]?.company_id || "";
+      if (targetId && !cid) setSelectedCompany(targetId);
+
+      if (targetId) {
+        const det = await api.companyDetail(targetId).catch(() => null);
+        if (det && det.market_records.length > 0) {
+          const hist = det.market_records.map((r) => ({
+            date: r.trade_date,
+            historical: r.close_price,
+          }));
+          const last = det.market_records[det.market_records.length - 1];
+          setSplitDate(last.trade_date);
+          const activeFc = fcRes.forecasts.find((f) => f.company_id === targetId && f.is_active);
+          const drift = activeFc?.expected_relative_return ?? (activeFc ? (activeFc.prob_outperform - activeFc.prob_underperform) * 0.06 : 0);
+          const estMid = Math.round(last.close_price * (1 + drift) * 100) / 100;
+          setChartData([
+            ...hist.slice(0, -1),
+            { date: last.trade_date, historical: last.close_price, estimated: last.close_price },
+            { date: `+${horizonDays}D EST`, estimated: estMid },
+          ]);
+        } else {
+          setChartData([]);
+        }
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to load forecasts.");
     }
-  }, []);
+  }, [horizonDays]);
 
   useEffect(() => {
-    load();
-  }, [load]);
+    load(selectedCompany || undefined);
+  }, [load, selectedCompany]);
 
-  const currentForecast = useMemo(
-    () => forecasts.find((forecast) => forecast.is_active) ?? forecasts[0] ?? null,
-    [forecasts]
-  );
-  const currentModelForecast = useMemo(() => {
-    if (!currentForecast) return null;
-    const candidates = modelForecasts.filter(
-      (forecast) => forecast.company_id === currentForecast.company_id
-    );
-    if (candidates.length === 0) return null;
-    const requestedSessions = (currentForecast.horizon_days * 252) / 365;
-    return candidates.reduce((closest, candidate) =>
-      Math.abs(candidate.horizon_sessions - requestedSessions) <
-      Math.abs(closest.horizon_sessions - requestedSessions)
-        ? candidate
-        : closest
-    );
-  }, [currentForecast, modelForecasts]);
-  const totalProbability = currentForecast
-    ? currentForecast.prob_outperform + currentForecast.prob_neutral + currentForecast.prob_underperform
-    : 0;
-
-  const handleResolve = async (
-    forecastId: string,
-    actualClass: "outperform" | "neutral" | "underperform"
-  ) => {
+  const handleGenerate = async () => {
+    if (!selectedCompany) return;
     try {
-      setResolvingId(forecastId);
+      setBusy(true);
       setError(null);
-      await api.resolveForecast({ forecast_id: forecastId, actual_class: actualClass });
-      await load();
+      await api.runResearch(selectedCompany, horizonDays, true);
+      await load(selectedCompany);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to resolve forecast outcome.");
+      setError(e instanceof Error ? e.message : "Failed to generate forecast.");
     } finally {
-      setResolvingId(null);
+      setBusy(false);
     }
   };
 
+  const handleResolve = async (
+    forecast_id: string,
+    actual_class: "outperform" | "neutral" | "underperform"
+  ) => {
+    try {
+      setBusy(true);
+      setError(null);
+      await api.resolveForecast({ forecast_id, actual_class });
+      await load(selectedCompany || undefined);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to resolve forecast.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const activeForecast =
+    forecasts.find((f) => f.company_id === selectedCompany && f.is_active) || forecasts[0] || null;
+
   return (
-    <div>
-      <PageHeader
-        title="Market Forecasts"
-        subtitle={
-          explanationMode === "simple"
-            ? "A data-based estimate of possible price direction—not a promise."
-            : "Chronologically validated multinomial probabilities from verified, non-synthetic OHLCV history."
-        }
-        actions={
-          currentForecast && (
-            <>
-              <span className="rounded-full border border-[#8EB69B]/25 bg-[#163832] px-4 py-2 font-mono text-xs text-[#DAF1DE]">
-                {currentForecast.company_id}
-              </span>
-              <span className="rounded-full bg-[#DAF1DE] px-4 py-2 text-xs font-semibold text-[#051F20]">
-                Horizon: {currentForecast.horizon_days} days
-              </span>
-            </>
-          )
-        }
-      />
-      {error && <ErrorBanner message={error} />}
-
-      {currentForecast && (
-        <div className="flex flex-col gap-6">
-          <section aria-label="Outcome probabilities totaling 100%" className="liquid-glass flex flex-col gap-5 rounded-[32px] border border-[#8EB69B]/20 p-5 sm:p-7">
-            <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-center">
-              <div>
-                <h2 className="text-xl font-semibold text-[#DAF1DE]">Possible return outlook</h2>
-                <p className="mt-1 text-sm text-[#8EB69B]">
-                  {explanationMode === "simple"
-                    ? "The model estimates whether the price may rise, stay near its current range, or fall. It cannot guarantee what will happen."
-                    : "Three-class model probabilities for rise, stable, and fall outcomes; they do not estimate return magnitude."}
-                </p>
-              </div>
-              <span className="font-mono text-sm tabular-nums text-[#8EB69B]">
-                Total: {(totalProbability * 100).toFixed(0)}%
-              </span>
-            </div>
-
-            <div
-              role="img"
-              aria-label={`${(currentForecast.prob_outperform * 100).toFixed(0)}% positive, ${(currentForecast.prob_neutral * 100).toFixed(0)}% neutral, ${(currentForecast.prob_underperform * 100).toFixed(0)}% negative outcome probability`}
-              className="flex h-6 w-full gap-1 overflow-hidden rounded-full bg-[#051F20] p-1"
+    <StitchShell
+      title="Forecasts"
+      subtitle="COMPANY PROBABILITY MODEL • HISTORICAL VS ESTIMATED"
+      headerRight={
+        <div className="flex flex-wrap items-center gap-2">
+          {companies.length > 0 && (
+            <select
+              aria-label="Select company"
+              value={selectedCompany}
+              onChange={(e) => setSelectedCompany(e.target.value)}
+              className="px-3 py-1.5 rounded-button bg-surface-charcoal border border-divider font-mono text-mono-sm text-pure-white"
             >
-              <span className="h-full rounded-full bg-[#4ADE80]" style={{ width: `${currentForecast.prob_outperform * 100}%` }} />
-              <span className="h-full rounded-full bg-[#8EB69B]" style={{ width: `${currentForecast.prob_neutral * 100}%` }} />
-              <span className="h-full rounded-full bg-[#FBBF24]" style={{ width: `${currentForecast.prob_underperform * 100}%` }} />
-            </div>
-
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-              {OUTCOMES.map((outcome) => {
-                const probability = currentForecast[outcome.key];
-                return (
-                  <article key={outcome.key} className="flex flex-col justify-between gap-2 rounded-[24px] border border-[#8EB69B]/20 bg-[#051F20]/80 p-5">
-                    <span className="text-sm font-medium" style={{ color: outcome.color }}>{outcome.label}</span>
-                    <p className="text-3xl font-bold tabular-nums text-[#DAF1DE]">
-                      {(probability * 100).toFixed(1)}%
-                    </p>
-                    <p className="text-xs leading-5 text-[#8EB69B]">{outcome.description}</p>
-                  </article>
-                );
-              })}
-            </div>
-          </section>
-
-          {explanationMode === "technical" && currentModelForecast && (
-            <Card className="liquid-glass flex flex-col gap-3">
-              <div>
-                <h2 className="text-lg font-semibold text-[#DAF1DE]">Model validation and data provenance</h2>
-                <p className="mt-1 text-xs text-[#8EB69B]">
-                  {currentModelForecast.model_name} v{currentModelForecast.model_version} ·{" "}
-                  {currentModelForecast.exchange}:{currentModelForecast.symbol}
-                </p>
-              </div>
-              <dl className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
-                <div className="rounded-xl bg-[#051F20]/50 p-3">
-                  <dt className="text-xs text-[#8EB69B]">Source data through</dt>
-                  <dd className="mt-1 text-[#DAF1DE]">{currentModelForecast.source_max_timestamp}</dd>
-                </div>
-                <div className="rounded-xl bg-[#051F20]/50 p-3">
-                  <dt className="text-xs text-[#8EB69B]">Target session estimate</dt>
-                  <dd className="mt-1 text-[#DAF1DE]">
-                    {currentModelForecast.target_date} · {currentModelForecast.horizon_sessions} sessions
-                  </dd>
-                </div>
-                <div className="rounded-xl bg-[#051F20]/50 p-3">
-                  <dt className="text-xs text-[#8EB69B]">Holdout test Brier score</dt>
-                  <dd className="mt-1 font-mono text-[#DAF1DE]">
-                    {currentModelForecast.test_brier_score?.toFixed(4) ?? "Unavailable"}
-                  </dd>
-                </div>
-                <div className="rounded-xl bg-[#051F20]/50 p-3">
-                  <dt className="text-xs text-[#8EB69B]">Test calibration error</dt>
-                  <dd className="mt-1 font-mono text-[#DAF1DE]">
-                    {currentModelForecast.test_calibration_error?.toFixed(4) ?? "Unavailable"}
-                  </dd>
-                </div>
-              </dl>
-              <p className="text-xs leading-5 text-[#8EB69B]">
-                Forecast dates use the imported exchange calendar when available; otherwise the date is a weekday estimate.
-              </p>
-            </Card>
+              {companies.map((c) => (
+                <option key={c.company_id} value={c.company_id}>
+                  {c.code}
+                </option>
+              ))}
+            </select>
           )}
-
-          <section className="grid grid-cols-1 gap-5 rounded-[32px] bg-[#DAF1DE] p-5 text-[#051F20] shadow-2xl sm:p-7 lg:grid-cols-12">
-            <div className="flex flex-col justify-between gap-5 lg:col-span-7">
-              <div>
-                <h2 className="text-xl font-semibold text-[#051F20]">Why the data suggests this outlook</h2>
-                <p className="mt-3 text-sm leading-6 text-[#163832]">{currentForecast.rationale}</p>
-                {currentForecast.uncertainty_note && (
-                  <p className="mt-3 rounded-2xl border border-[#235347]/15 bg-[#C5E6CB]/70 p-4 text-sm leading-6 text-[#235347]">
-                    Uncertainty: {currentForecast.uncertainty_note}
-                  </p>
-                )}
-              </div>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <article className="rounded-2xl border border-[#235347]/15 bg-[#C5E6CB]/70 p-4">
-                  <span className="text-xs text-[#235347]">Forecast directional accuracy</span>
-                  <p className="mt-2 text-3xl font-bold tabular-nums text-[#051F20]">
-                    {brier?.directional_accuracy !== null && brier?.directional_accuracy !== undefined
-                      ? `${(brier.directional_accuracy * 100).toFixed(1)}%`
-                      : "—"}
-                  </p>
-                  <p className="mt-1 text-xs text-[#235347]">
-                    {brier?.resolved_count ?? 0} resolved outcomes
-                  </p>
-                </article>
-                <article className="rounded-2xl border border-[#235347]/15 bg-[#C5E6CB]/70 p-4">
-                  <span className="text-xs text-[#235347]">Mean Brier score</span>
-                  <p className="mt-2 text-3xl font-bold tabular-nums text-[#051F20]">
-                    {brier?.mean_brier_score !== null && brier?.mean_brier_score !== undefined
-                      ? brier.mean_brier_score.toFixed(3)
-                      : "—"}
-                  </p>
-                  <p className="mt-1 text-xs text-[#235347]">Lower scores indicate better calibration</p>
-                </article>
-              </div>
-            </div>
-
-            <aside className="flex flex-col gap-3 rounded-[24px] border border-[#8EB69B]/20 bg-[#051F20] p-5 text-[#DAF1DE] lg:col-span-5">
-              <div>
-                <h2 className="text-xl font-semibold">Forecast history</h2>
-                <p className="mt-1 text-sm text-[#8EB69B]">Resolve actual outcomes to evaluate calibration.</p>
-              </div>
-              <ul className="flex flex-col gap-2">
-                {forecasts.slice(0, 5).map((forecast) => (
-                  <li key={forecast.forecast_id} className="rounded-2xl bg-[#163832]/85 p-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <p className="font-medium text-[#DAF1DE]">{forecast.company_id} · {forecast.horizon_days}-day forecast</p>
-                        <p className="mt-1 font-mono text-xs text-[#8EB69B]">
-                          {(forecast.prob_outperform * 100).toFixed(0)}% Positive · v{forecast.version}
-                        </p>
-                      </div>
-                      {forecast.actual_class ? (
-                        <StatusBadge status="positive" label={`Resolved: ${forecast.actual_class}`} />
-                      ) : forecast.is_active ? (
-                        <StatusBadge status="info" label="Active" />
-                      ) : (
-                        <StatusBadge status="neutral" label="Unresolved" />
-                      )}
-                    </div>
-                    {!forecast.outcome_id && (
-                      <div className="mt-3 flex flex-wrap gap-2">
-                        {(["outperform", "neutral", "underperform"] as const).map((actualClass) => (
-                          <button
-                            key={actualClass}
-                            type="button"
-                            disabled={resolvingId === forecast.forecast_id}
-                            onClick={() => handleResolve(forecast.forecast_id, actualClass)}
-                            className="rounded-full border border-[#8EB69B]/25 px-3 py-1.5 text-xs capitalize text-[#DAF1DE] transition-colors hover:bg-[#235347] disabled:opacity-50"
-                          >
-                            {actualClass}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </aside>
-          </section>
+          <div className="inline-flex items-center gap-1 p-1 rounded-button bg-surface-charcoal border border-divider">
+            {HORIZONS.map((h) => (
+              <button
+                key={h.days}
+                type="button"
+                onClick={() => setHorizonDays(h.days)}
+                className={
+                  horizonDays === h.days
+                    ? "px-3 py-1.5 rounded-label bg-surface-highlight text-on-surface-highlight font-mono text-mono-sm font-medium"
+                    : "px-3 py-1.5 rounded-label font-mono text-mono-sm text-text-secondary hover:text-pure-white"
+                }
+              >
+                {h.label}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={handleGenerate}
+            disabled={busy || !selectedCompany}
+            className="px-3.5 py-2 rounded-button bg-primary text-on-primary font-label text-label-sm hover:bg-pure-white disabled:opacity-50"
+          >
+            {busy ? "Generating..." : "Run Forecast"}
+          </button>
+        </div>
+      }
+    >
+      {error && (
+        <div role="alert" className="rounded-card bg-surface-charcoal border border-border p-4 text-body-sm text-pure-white">
+          {error}
         </div>
       )}
 
-      {forecasts.length === 0 && (
-        <EmptyState
-          title="No validated forecasts available"
-          description={
-            explanationMode === "simple"
-              ? "SIFT needs a confirmed company symbol and enough real price history before it can estimate possible price direction. It will not make a guess from synthetic or limited data."
-              : "A forecast requires an operator-verified exchange mapping and enough non-synthetic price history for chronological train/validation/test splits and walk-forward backtesting."
-          }
-        />
-      )}
+      {/* Main Company Forecast Card + Probability Distribution */}
+      <section className="grid grid-cols-1 xl:grid-cols-12 gap-4 md:gap-5 items-stretch">
+        {/* Historical vs Estimated Trajectory Chart */}
+        <article className="xl:col-span-8 rounded-container bg-surface-raised text-on-surface-raised p-5 md:p-6 border border-pure-white/30 flex flex-col justify-between gap-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="font-headline text-headline-md text-on-surface-raised">
+                Company Forecast — {activeForecast ? activeForecast.company_id : selectedCompany || "Select Entity"}
+              </h2>
+              <p className="font-mono text-mono-sm text-text-muted-light">
+                Solid: Historical Close • Dashed: Estimated {horizonDays}-Day Trajectory
+              </p>
+            </div>
+            <span className="px-3 py-1 rounded-label bg-surface text-pure-white font-mono text-mono-sm">
+              HORIZON: {activeForecast ? activeForecast.horizon_days : horizonDays} DAYS
+            </span>
+          </div>
 
-      {brier && forecasts.length === 0 && brier.resolved_count > 0 && (
-        <Card className="mt-5">
-          <p className="text-sm text-[#8EB69B]">There are {brier.resolved_count} resolved forecast outcomes in the evaluation history.</p>
-        </Card>
-      )}
-    </div>
+          <div className="rounded-card bg-surface-highlight/60 border border-surface/15 p-4">
+            {chartData.length > 0 ? (
+              <div className="w-full h-56" aria-label="Historical vs Estimated Future Trajectory">
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart data={chartData}>
+                    <CartesianGrid stroke="#454545" strokeOpacity={0.25} strokeDasharray="4 4" />
+                    <XAxis dataKey="date" stroke="#454545" fontSize={11} />
+                    <YAxis stroke="#454545" fontSize={11} domain={["auto", "auto"]} />
+                    <Tooltip
+                      contentStyle={{
+                        backgroundColor: "#171717",
+                        borderColor: "#454545",
+                        color: "#F5F5F5",
+                        borderRadius: "10px",
+                        fontSize: "12px",
+                      }}
+                    />
+                    {splitDate && (
+                      <ReferenceLine x={splitDate} stroke="#171717" strokeDasharray="4 4" />
+                    )}
+                    <Line
+                      type="monotone"
+                      dataKey="historical"
+                      name="Historical Close"
+                      stroke="#171717"
+                      strokeWidth={3}
+                      dot={false}
+                    />
+                    <Line
+                      type="monotone"
+                      dataKey="estimated"
+                      name="Estimated Trajectory"
+                      stroke="#171717"
+                      strokeWidth={2.5}
+                      strokeDasharray="6 5"
+                      dot={{ r: 4, fill: "#171717" }}
+                    />
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+            ) : (
+              <div className="h-56 flex items-center justify-center text-body-sm text-text-muted-light">
+                No historical price bars available for this entity.
+              </div>
+            )}
+          </div>
+        </article>
+
+        {/* Rise / Stable / Fall Probability Breakdown */}
+        <article className="xl:col-span-4 rounded-container bg-surface-charcoal border border-divider p-5 md:p-6 flex flex-col justify-between gap-5">
+          <div>
+            <h2 className="font-headline text-title-md text-pure-white">
+              Probability Distribution
+            </h2>
+            <p className="font-body text-body-sm text-text-secondary mt-1">
+              {activeForecast
+                ? `Version v${activeForecast.version} • Confidence: ${(activeForecast.confidence * 100).toFixed(0)}%`
+                : "Run forecast to generate calibrated probabilities"}
+            </p>
+          </div>
+
+          <div className="flex flex-col gap-4">
+            <div className="flex flex-col gap-1.5">
+              <div className="flex justify-between font-mono text-mono-md">
+                <span className="text-pure-white">▲ Outperform (Rise)</span>
+                <span className="text-pure-white tabular-nums">
+                  {activeForecast ? `${(activeForecast.prob_outperform * 100).toFixed(1)}%` : "—"}
+                </span>
+              </div>
+              <div className="w-full h-3 rounded-full bg-surface-dark overflow-hidden">
+                <div
+                  className="h-full bg-pure-white rounded-full"
+                  style={{ width: `${(activeForecast?.prob_outperform ?? 0) * 100}%` }}
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <div className="flex justify-between font-mono text-mono-md">
+                <span className="text-silver-grey">— Neutral (Stable)</span>
+                <span className="text-silver-grey tabular-nums">
+                  {activeForecast ? `${(activeForecast.prob_neutral * 100).toFixed(1)}%` : "—"}
+                </span>
+              </div>
+              <div className="w-full h-3 rounded-full bg-surface-dark overflow-hidden">
+                <div
+                  className="h-full bg-silver-grey rounded-full"
+                  style={{ width: `${(activeForecast?.prob_neutral ?? 0) * 100}%` }}
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <div className="flex justify-between font-mono text-mono-md">
+                <span className="text-text-secondary">▼ Underperform (Fall)</span>
+                <span className="text-text-secondary tabular-nums">
+                  {activeForecast ? `${(activeForecast.prob_underperform * 100).toFixed(1)}%` : "—"}
+                </span>
+              </div>
+              <div className="w-full h-3 rounded-full bg-surface-dark overflow-hidden">
+                <div
+                  className="h-full bg-surface-mid rounded-full"
+                  style={{ width: `${(activeForecast?.prob_underperform ?? 0) * 100}%` }}
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="rounded-widget bg-surface-dark border border-divider p-3.5 flex flex-col gap-2">
+            <span className="font-mono text-mono-sm text-text-secondary">MODEL VALIDATION (BRIER)</span>
+            <p className="font-body text-body-sm text-pure-white tabular-nums">
+              {brier && brier.resolved_count > 0
+                ? `Mean Brier: ${brier.mean_brier_score?.toFixed(4)} • Accuracy: ${((brier.directional_accuracy ?? 0) * 100).toFixed(1)}% (${brier.resolved_count} resolved)`
+                : "No resolved outcomes yet. Resolve a forecast below to compute Brier score."}
+            </p>
+            {activeForecast && !activeForecast.outcome_id && (
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {(["outperform", "neutral", "underperform"] as const).map((cls) => (
+                  <button
+                    key={cls}
+                    type="button"
+                    disabled={busy}
+                    onClick={() => handleResolve(activeForecast.forecast_id, cls)}
+                    className="px-2.5 py-1 rounded-label bg-surface-charcoal border border-divider font-mono text-mono-sm text-pure-white hover:bg-surface-mid capitalize"
+                  >
+                    Resolve: {cls}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </article>
+      </section>
+
+      {/* Evidence, Historical Performance & Risk Factors */}
+      <section className="grid grid-cols-1 md:grid-cols-3 gap-4 md:gap-5 items-stretch">
+        <article className="rounded-card bg-surface-charcoal border border-divider p-5 flex flex-col gap-2">
+          <h3 className="font-title text-title-sm text-pure-white">Forecast Rationale</h3>
+          <p className="font-body text-body-sm text-text-secondary">
+            {activeForecast?.rationale || "No rationale generated yet."}
+          </p>
+        </article>
+        <article className="rounded-card bg-surface-charcoal border border-divider p-5 flex flex-col gap-2">
+          <h3 className="font-title text-title-sm text-pure-white">Supporting Evidence</h3>
+          <p className="font-body text-body-sm text-text-secondary">
+            {activeForecast
+              ? `${activeForecast.supporting_evidence.length} verified claim(s) linked • Forecast issued ${formatIST(activeForecast.forecast_date)}`
+              : "No supporting claims linked yet."}
+          </p>
+        </article>
+        <article className="rounded-card bg-surface-charcoal border border-divider p-5 flex flex-col gap-2">
+          <h3 className="font-title text-title-sm text-pure-white">Key Risk Factors</h3>
+          <p className="font-body text-body-sm text-text-secondary">
+            {activeForecast?.uncertainty_note || "Uncertainties will appear after running the Judge Agent."}
+          </p>
+        </article>
+      </section>
+
+      {/* Mandatory Forecast Disclaimer */}
+      <aside
+        aria-label="Forecast Disclaimer"
+        className="rounded-card bg-surface-secondary border border-divider px-5 py-4 flex items-center gap-3"
+      >
+        <span className="material-symbols-outlined text-[20px] text-text-secondary shrink-0" aria-hidden="true">
+          info
+        </span>
+        <p className="font-body text-body-sm text-text-secondary">
+          AI forecasts are estimates based on available information. They are not guaranteed outcomes.
+        </p>
+      </aside>
+    </StitchShell>
   );
 }
