@@ -1,0 +1,41 @@
+@import "tailwindcss";
+
+:root {
+  --bg-primary: #0B0D0F;
+  --bg-surface: #121518;
+  --bg-elevated: #191E22;
+  --text-primary: #F4F5F6;
+  --text-secondary: #929AA3;
+  --border-subtle: #272D32;
+  --signal-positive: #38B67A;
+  --signal-negative: #E36B6B;
+  --signal-warning: #E5B65C;
+  --signal-info: #60A5FA;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  background-color: var(--bg-primary);
+  color: var(--text-primary);
+  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* WCAG 2.2 AA keyboard focus indicator */
+:focus-visible {
+  outline: 2px solid var(--signal-info);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

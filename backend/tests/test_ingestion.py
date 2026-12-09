@@ -1,0 +1,49 @@
+"""Tests for dataset parsing, invalid dataset handling, and company filtering."""
+
+from app.ingestion.parser import parse_csv_bytes, parse_json_bytes, parse_text_bytes
+
+
+def test_parse_csv_market_records():
+    csv_data = (
+        b"company_code,trade_date,close_price,volume,benchmark_close,sector\n"
+        b"ENT_01,2026-01-01,150.5,10000,22000,TECH\n"
+        b"ENT_01,2026-01-02,155.0,12000,22100,TECH\n"
+    )
+    bundle = parse_csv_bytes(csv_data, "prices.csv")
+    assert "ENT_01" in bundle.companies
+    assert len(bundle.market_rows) == 2
+    assert bundle.market_rows[1].close_price == 155.0
+
+
+def test_parse_json_documents_and_feeds():
+    json_data = b"""{
+      "documents": [{"company_code": "ENT_02", "title": "Filing", "content": "Revenue rose 12%."}],
+      "feed_items": [{"company_code": "ENT_02", "headline": "News", "content": "Positive update.", "source_identifier": "wire", "timestamp": "2026-01-02T10:00:00Z"}]
+    }"""
+    bundle = parse_json_bytes(json_data, "data.json")
+    assert len(bundle.documents) == 1
+    assert len(bundle.documents[0]["passages"]) == 1
+    assert len(bundle.feed_rows) == 1
+
+
+def test_parse_text_infers_company_code():
+    txt_data = b"COMPANY: ENT_99\n\nOperating profit increased by 9% in Q2."
+    bundle = parse_text_bytes(txt_data, "filing.txt")
+    assert bundle.documents[0]["company_code"] == "ENT_99"
+
+
+def test_invalid_upload_rejected_by_api(client):
+    resp = client.post(
+        "/api/dataset/upload",
+        files={"file": ("malware.exe", b"binary", "application/octet-stream")},
+    )
+    assert resp.status_code == 400
+    assert "Unsupported file extension" in resp.json()["detail"]
+
+
+def test_company_search_filtering(client):
+    res = client.post("/api/dataset/load-fixtures")
+    assert res.status_code == 200
+    alpha = client.get("/api/companies", params={"search": "ALPHA"}).json()["companies"]
+    assert len(alpha) == 1
+    assert alpha[0]["code"] == "COMP_ALPHA"
