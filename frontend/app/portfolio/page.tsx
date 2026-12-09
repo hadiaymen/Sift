@@ -25,6 +25,10 @@ export default function PaperPortfolioPage() {
       setError(null);
       const [summary, companyResult] = await Promise.all([api.portfolio(), api.companies()]);
       setPortfolio(summary);
+      setCapitalInput(String(summary.initial_capital));
+      setMaxPosPct(String(summary.limits.max_position_weight * 100));
+      setMaxSecPct(String(summary.limits.max_sector_weight * 100));
+      setMaxDdPct(String(summary.limits.max_drawdown_pct * 100));
       setCompanies(companyResult.companies);
       if (!tradeCompany && companyResult.companies.length > 0) {
         setTradeCompany(companyResult.companies[0].company_id);

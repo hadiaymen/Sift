@@ -6,6 +6,7 @@ import EvidenceVaultPage from "@/app/evidence/page";
 import ThreatMonitorPage from "@/app/threats/page";
 import MarketShockLabPage from "@/app/shock-lab/page";
 import ResearchDeskPage from "@/app/research/page";
+import PaperPortfolioPage from "@/app/portfolio/page";
 import { AppShell } from "@/components/AppShell";
 import { api } from "@/lib/api";
 
@@ -24,6 +25,7 @@ vi.mock("@/lib/api", () => ({
     evidence: vi.fn(),
     threats: vi.fn(),
     shockFeedList: vi.fn(),
+    portfolio: vi.fn(),
   },
 }));
 
@@ -184,6 +186,43 @@ describe("SIFT Frontend Pages", () => {
     render(<ResearchDeskPage />);
 
     expect(await screen.findByText("1 research run")).toBeInTheDocument();
+  });
+
+  it("loads saved portfolio settings into the configuration form", async () => {
+    vi.mocked(api.portfolio).mockResolvedValue({
+      account_id: "acct_1",
+      name: "SIFT Paper Desk",
+      initial_capital: 100000,
+      cash_balance: 100000,
+      cash_weight: 1,
+      invested_value: 0,
+      total_value: 100000,
+      total_return_pct: 0,
+      current_drawdown_pct: 0,
+      max_drawdown_pct: 0.15,
+      volatility_annualized: null,
+      sharpe_ratio: null,
+      limits: {
+        max_position_weight: 0.25,
+        max_sector_weight: 0.4,
+        max_drawdown_pct: 0.15,
+      },
+      positions: [],
+      sector_exposure: [],
+      snapshots: [],
+      warnings: [],
+      stress_scenarios: [],
+    });
+    vi.mocked(api.companies).mockResolvedValue({ companies: [] });
+
+    render(<PaperPortfolioPage />);
+
+    await waitFor(() => {
+      expect(screen.getByLabelText("Virtual capital (₹)")).toHaveValue(100000);
+      expect(screen.getByLabelText("Max position (%)")).toHaveValue(25);
+      expect(screen.getByLabelText("Max sector (%)")).toHaveValue(40);
+      expect(screen.getByLabelText("Max drawdown (%)")).toHaveValue(15);
+    });
   });
 
   it("renders Threat Monitor alerts", async () => {

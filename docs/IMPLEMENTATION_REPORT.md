@@ -26,8 +26,8 @@
 
 ## Tested successfully
 
-- Backend: **51 tests passed**; `ruff check app tests` and `pip check` pass.
-- Frontend: **9 Vitest tests passed**, `npm run typecheck`, and `npm run lint` pass. The lint script emits Next.js's deprecation notice for `next lint`.
+- Backend: **52 tests passed**; `ruff check app tests` and `pip check` pass.
+- Frontend: **13 Vitest tests passed**, `npm run typecheck`, and `npm run lint` pass. The lint script emits Next.js's deprecation notice for `next lint`.
 - Local API smoke test against an isolated SQLite database: liveness/readiness, health, market overview, indices, provider status, agent status, news, company search, and persisted research endpoints responded. Provider-dependent endpoints correctly returned empty/unavailable data without credentials or licensed feeds.
 - Fixture-backed research persists all five deterministic agents and evidence; it correctly refuses a numerical forecast when real, verified market history is unavailable.
 - Logistic baseline and all three supported horizons were tested against generated test series only; no generated test series is represented as production market data.

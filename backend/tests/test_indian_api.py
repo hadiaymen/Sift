@@ -3,8 +3,12 @@
 import sqlite3
 from contextlib import contextmanager
 
+from fastapi.testclient import TestClient
+
 from app.api import routes
-from app.core.config import Settings
+from app.core.config import Settings, get_settings
+from app.database.connection import init_db
+from app.main import create_app
 from app.security import admin_write
 
 
@@ -107,6 +111,28 @@ def test_health_reports_readiness_provider_and_worker_status(client):
     assert health_data["application_version"] == "1.0.0"
     assert liveness.json()["status"] == "ok"
     assert readiness.json()["status"] == "ready"
+
+
+def test_rate_limited_response_retains_cors_headers(tmp_path, monkeypatch):
+    database_file = tmp_path / "cors_rate_limit.db"
+    origin = "https://frontend.example"
+    monkeypatch.setenv("SIFT_DATABASE_URL", f"sqlite:///{database_file.as_posix()}")
+    monkeypatch.setenv("SIFT_CORS_ORIGINS", origin)
+    monkeypatch.setenv("SIFT_RATE_LIMIT_PER_MINUTE", "10")
+    get_settings.cache_clear()
+    init_db(database_file)
+
+    with TestClient(create_app()) as test_client:
+        first_responses = [
+            test_client.get("/api/health/live", headers={"Origin": origin})
+            for _ in range(10)
+        ]
+        limited = test_client.get("/api/market/overview", headers={"Origin": origin})
+
+    get_settings.cache_clear()
+    assert all(response.status_code == 200 for response in first_responses)
+    assert limited.status_code == 429
+    assert limited.headers["access-control-allow-origin"] == origin
 
 
 def test_liveness_remains_available_when_database_is_down(client, monkeypatch):
