@@ -140,6 +140,13 @@ export default function OverviewPage() {
 
   const latestReport = dashboard?.latest_reports?.[0] ?? null;
 
+  const displayedChartBars = React.useMemo(() => {
+    if (chartBars.length === 0) return [];
+    const sliceCount =
+      range === "1D" ? 2 : range === "1W" ? 5 : range === "1M" ? 22 : range === "1Y" ? 252 : chartBars.length;
+    return chartBars.slice(-sliceCount);
+  }, [chartBars, range]);
+
   return (
     <StitchShell
       title="Overview"
@@ -344,10 +351,10 @@ export default function OverviewPage() {
 
           {/* Monochrome Analytical Chart Area */}
           <div className="w-full rounded-card bg-surface-highlight/60 border border-surface/15 p-4">
-            {chartBars.length > 0 ? (
+            {displayedChartBars.length > 0 ? (
               <div className="w-full h-56 md:h-64" aria-label="Market price trajectory chart">
                 <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart data={chartBars}>
+                  <AreaChart data={displayedChartBars}>
                     <defs>
                       <linearGradient id="monoArea" x1="0" y1="0" x2="0" y2="1">
                         <stop offset="0%" stopColor="#171717" stopOpacity={0.22} />

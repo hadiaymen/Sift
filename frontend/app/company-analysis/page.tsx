@@ -34,6 +34,7 @@ function CompanyAnalysisContent() {
   const [agents, setAgents] = useState<AgentRunFinding[]>([]);
   const [claims, setClaims] = useState<EvidenceClaim[]>([]);
   const [evidenceModalOpen, setEvidenceModalOpen] = useState(false);
+  const [runningResearch, setRunningResearch] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -77,6 +78,20 @@ function CompanyAnalysisContent() {
   useEffect(() => {
     if (selectedId) loadCompany(selectedId);
   }, [selectedId, loadCompany]);
+
+  const handleRunResearch = async () => {
+    if (!selectedId) return;
+    try {
+      setRunningResearch(true);
+      setError(null);
+      await api.runResearch(selectedId, 30, true);
+      await loadCompany(selectedId);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to run AI research.");
+    } finally {
+      setRunningResearch(false);
+    }
+  };
 
   const bars = detail?.market_records || [];
   const latestBar = bars.length > 0 ? bars[bars.length - 1] : null;
@@ -316,13 +331,23 @@ function CompanyAnalysisContent() {
                   )}
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setEvidenceModalOpen(true)}
-                className="w-full px-4 py-2.5 rounded-button bg-primary text-on-primary font-label text-label-lg hover:bg-pure-white"
-              >
-                Inspect Supporting Evidence ({claims.length})
-              </button>
+              <div className="flex flex-col gap-2">
+                <button
+                  type="button"
+                  onClick={handleRunResearch}
+                  disabled={runningResearch}
+                  className="w-full px-4 py-2.5 rounded-button bg-primary text-on-primary font-label text-label-lg hover:bg-pure-white disabled:opacity-50"
+                >
+                  {runningResearch ? "Running AI Research..." : "Run AI Research"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEvidenceModalOpen(true)}
+                  className="w-full px-4 py-2.5 rounded-button bg-surface-dark text-pure-white border border-divider font-label text-label-lg hover:bg-surface-mid"
+                >
+                  Inspect Supporting Evidence ({claims.length})
+                </button>
+              </div>
             </article>
           </section>
         </>

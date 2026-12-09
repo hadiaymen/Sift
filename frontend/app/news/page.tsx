@@ -12,6 +12,7 @@ export default function NewsPage() {
   const [search, setSearch] = useState("");
   const [articles, setArticles] = useState<NewsArticle[]>([]);
   const [feeds, setFeeds] = useState<FeedItem[]>([]);
+  const [syncing, setSyncing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -31,6 +32,25 @@ export default function NewsPage() {
   useEffect(() => {
     load();
   }, [load]);
+
+  const handleSyncNews = async () => {
+    try {
+      setSyncing(true);
+      setError(null);
+      const compRes = await api.companies();
+      const target = compRes.companies[0]?.company_id;
+      if (!target) {
+        setError("Load a dataset or register an Indian company before syncing news.");
+        return;
+      }
+      await api.syncNews(target);
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "News provider sync failed.");
+    } finally {
+      setSyncing(false);
+    }
+  };
 
   const normalizedItems = useMemo(() => {
     const mappedArticles = articles.map((a) => ({
@@ -100,6 +120,14 @@ export default function NewsPage() {
             placeholder="Search headlines..."
             className="px-3.5 py-1.5 rounded-full bg-surface-dark border border-divider font-body text-body-sm text-pure-white placeholder:text-text-secondary"
           />
+          <button
+            type="button"
+            onClick={handleSyncNews}
+            disabled={syncing}
+            className="px-3.5 py-1.5 rounded-button bg-primary text-on-primary font-label text-label-sm hover:bg-pure-white disabled:opacity-50"
+          >
+            {syncing ? "Syncing..." : "Sync News"}
+          </button>
           <div className="flex flex-wrap items-center gap-1 p-1 rounded-button bg-surface-charcoal border border-divider">
             {(["All", "Positive", "Negative", "Neutral", "Company News", "Economic News"] as const).map(
               (tab) => (

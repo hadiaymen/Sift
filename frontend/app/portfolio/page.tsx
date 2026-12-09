@@ -14,6 +14,7 @@ export default function PortfolioPage() {
   const [tradeAction, setTradeAction] = useState<"buy" | "sell">("buy");
   const [tradeQty, setTradeQty] = useState("25");
   const [error, setError] = useState<string | null>(null);
+  const [modalError, setModalError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
@@ -39,7 +40,7 @@ export default function PortfolioPage() {
     if (!tradeCompany) return;
     try {
       setBusy(true);
-      setError(null);
+      setModalError(null);
       const updated = await api.tradePortfolio({
         company_id: tradeCompany,
         action: tradeAction,
@@ -48,7 +49,7 @@ export default function PortfolioPage() {
       setPortfolio(updated);
       setTradeModalOpen(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Order rejected by backend risk engine.");
+      setModalError(err instanceof Error ? err.message : "Order rejected by backend risk engine.");
     } finally {
       setBusy(false);
     }
@@ -308,6 +309,11 @@ export default function PortfolioPage() {
               </button>
             </header>
             <form onSubmit={handleTrade} className="py-4 flex flex-col gap-4">
+              {modalError && (
+                <div role="alert" className="rounded-button bg-surface-dark border border-border px-3 py-2 text-body-sm text-pure-white">
+                  {modalError}
+                </div>
+              )}
               <div>
                 <label htmlFor="pf-company" className="block font-label text-label-sm text-text-secondary mb-1">
                   Company

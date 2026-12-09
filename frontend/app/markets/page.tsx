@@ -56,6 +56,18 @@ function MarketsContent() {
     );
   }, [instruments, exchangeFilter, sortAsc]);
 
+  const displayedMovers = useMemo(() => {
+    if (companies.length === 0) return [];
+    const copy = [...companies];
+    if (moverTab === "active") {
+      return copy.sort((a, b) => b.price_count - a.price_count).slice(0, 3);
+    }
+    if (moverTab === "losers") {
+      return copy.reverse().slice(0, 3);
+    }
+    return copy.slice(0, 3);
+  }, [companies, moverTab]);
+
   const indexCards = [
     { label: "NIFTY 50", item: overview?.indices?.find((i) => i.index_code.includes("NIFTY 50") || i.index_code === "NIFTY50") },
     { label: "SENSEX", item: overview?.indices?.find((i) => i.index_code.includes("SENSEX")) },
@@ -193,9 +205,9 @@ function MarketsContent() {
             </div>
           </div>
 
-          {companies.length > 0 ? (
+          {displayedMovers.length > 0 ? (
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              {companies.slice(0, 3).map((c) => (
+              {displayedMovers.map((c) => (
                 <Link
                   key={c.company_id}
                   href={`/company-analysis?company_id=${encodeURIComponent(c.company_id)}`}
