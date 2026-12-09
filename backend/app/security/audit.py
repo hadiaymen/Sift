@@ -2,16 +2,16 @@
 
 import json
 import sqlite3
-from typing import Any, Dict, Optional
+from typing import Any
 
 
 def record_audit_event(
     conn: sqlite3.Connection,
     event_type: str,
     resource_type: str,
-    resource_id: Optional[str] = None,
+    resource_id: str | None = None,
     actor: str = "system",
-    details: Optional[Dict[str, Any]] = None,
+    details: dict[str, Any] | None = None,
 ) -> None:
     """Persist an audit event inside the current database transaction."""
     conn.execute(

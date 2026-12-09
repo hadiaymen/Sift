@@ -1,6 +1,6 @@
 """Agent 5 — Judge Agent: synthesizes Bull/Bear debate, rejects unverified claims, and emits calibrated probabilities."""
 
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 from app.agents.llm_client import LLMClient
 from app.agents.prompts import JUDGE_SYSTEM_PROMPT
@@ -20,13 +20,13 @@ def _deterministic_judge_output(
     fundamental: FundamentalAgentOutput,
     sentiment: SentimentAgentOutput,
     integrity: IntegrityAgentOutput,
-    verified_claims: List[Dict[str, Any]],
+    verified_claims: list[dict[str, Any]],
 ) -> JudgeAgentOutput:
-    bull_points: List[str] = []
-    bear_points: List[str] = []
-    rebuttals: List[str] = []
-    uncertainties: List[str] = []
-    rejected: List[str] = []
+    bull_points: list[str] = []
+    bear_points: list[str] = []
+    rebuttals: list[str] = []
+    uncertainties: list[str] = []
+    rejected: list[str] = []
 
     if quant.stance == "bullish":
         bull_points.extend(quant.trend_signals[:2])
@@ -115,9 +115,9 @@ async def run_judge_agent(
     fundamental: FundamentalAgentOutput,
     sentiment: SentimentAgentOutput,
     integrity: IntegrityAgentOutput,
-    verified_claims: List[Dict[str, Any]],
+    verified_claims: list[dict[str, Any]],
     llm_client: LLMClient,
-) -> Tuple[JudgeAgentOutput, bool, Optional[str]]:
+) -> tuple[JudgeAgentOutput, bool, str | None]:
     """Execute Judge Agent to synthesize debate and calibrated probabilities."""
     det_out = _deterministic_judge_output(company_id, quant, fundamental, sentiment, integrity, verified_claims)
 

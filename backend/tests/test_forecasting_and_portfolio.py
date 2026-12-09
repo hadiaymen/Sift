@@ -1,7 +1,6 @@
 """Tests for probability validation, Brier score, and paper portfolio risk enforcement."""
 
 import pytest
-
 from app.evaluation.brier import (
     calculate_multiclass_brier_score,
     compute_calibration_summary,

@@ -1,6 +1,5 @@
 """Multiclass Brier score, probability validation, and calibration analysis."""
 
-from typing import Dict, List, Tuple
 
 
 def validate_and_normalize_probabilities(
@@ -8,7 +7,7 @@ def validate_and_normalize_probabilities(
     prob_neutral: float,
     prob_underperform: float,
     tolerance: float = 0.05,
-) -> Tuple[float, float, float]:
+) -> tuple[float, float, float]:
     """Validate non-negative probabilities and normalize if within tolerance."""
     probs = [prob_outperform, prob_neutral, prob_underperform]
     if any(p < 0.0 or p > 1.0 for p in probs):
@@ -53,7 +52,7 @@ def calculate_multiclass_brier_score(
     return round(score, 6)
 
 
-def compute_calibration_summary(outcomes: List[Dict]) -> Dict:
+def compute_calibration_summary(outcomes: list[dict]) -> dict:
     """Aggregate resolved forecast outcomes into Brier and accuracy statistics."""
     if not outcomes:
         return {
@@ -65,7 +64,7 @@ def compute_calibration_summary(outcomes: List[Dict]) -> Dict:
 
     brier_scores = [o["brier_score"] for o in outcomes]
     correct = 0
-    bins: Dict[str, Dict[str, float]] = {
+    bins: dict[str, dict[str, float]] = {
         "0.0-0.4": {"count": 0, "sum_pred": 0.0, "sum_actual": 0.0},
         "0.4-0.6": {"count": 0, "sum_pred": 0.0, "sum_actual": 0.0},
         "0.6-1.0": {"count": 0, "sum_pred": 0.0, "sum_actual": 0.0},

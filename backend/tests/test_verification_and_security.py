@@ -1,7 +1,6 @@
 """Tests for citation verification, unsupported claim rejection, and prompt-injection isolation."""
 
 from app.database.connection import db_session
-from app.ingestion.service import ingest_file
 from app.schemas.agents import ClaimInput
 from app.security.sanitizer import inspect_and_sanitize_text, wrap_untrusted_content
 from app.services.verification import verify_and_store_claims

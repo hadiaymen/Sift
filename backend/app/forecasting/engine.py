@@ -3,8 +3,8 @@
 import json
 import sqlite3
 import uuid
-from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from datetime import UTC, datetime
+from typing import Any
 
 from app.evaluation.brier import (
     calculate_multiclass_brier_score,
@@ -24,10 +24,10 @@ def create_forecast(
     prob_underperform: float,
     confidence: float,
     rationale: str,
-    supporting_evidence: List[str],
-    expected_relative_return: Optional[float] = None,
+    supporting_evidence: list[str],
+    expected_relative_return: float | None = None,
     uncertainty_note: str = "",
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Create an immutable versioned forecast after validating probabilities."""
     p_out, p_neu, p_und = validate_and_normalize_probabilities(
         prob_outperform, prob_neutral, prob_underperform
@@ -42,7 +42,7 @@ def create_forecast(
     conn.execute("UPDATE forecasts SET is_active = 0 WHERE company_id = ?", (company_id,))
 
     forecast_id = f"fc_{uuid.uuid4().hex[:12]}"
-    forecast_date = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    forecast_date = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     conn.execute(
         """
@@ -102,9 +102,9 @@ def resolve_forecast_outcome(
     conn: sqlite3.Connection,
     forecast_id: str,
     actual_class: str,
-    actual_relative_return: Optional[float] = None,
-    resolved_date: Optional[str] = None,
-) -> Dict[str, Any]:
+    actual_relative_return: float | None = None,
+    resolved_date: str | None = None,
+) -> dict[str, Any]:
     """Resolve a forecast against an observed outcome and compute Brier score."""
     fc = conn.execute("SELECT * FROM forecasts WHERE forecast_id = ?", (forecast_id,)).fetchone()
     if not fc:
@@ -123,7 +123,7 @@ def resolve_forecast_outcome(
         actual_class,
     )
     outcome_id = f"out_{uuid.uuid4().hex[:10]}"
-    r_date = resolved_date or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    r_date = resolved_date or datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     conn.execute(
         """
@@ -152,7 +152,7 @@ def resolve_forecast_outcome(
     }
 
 
-def get_brier_evaluation(conn: sqlite3.Connection) -> Dict[str, Any]:
+def get_brier_evaluation(conn: sqlite3.Connection) -> dict[str, Any]:
     """Fetch all resolved forecasts and compute calibration metrics."""
     rows = conn.execute(
         """

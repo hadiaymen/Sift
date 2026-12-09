@@ -1,6 +1,7 @@
 """API request and response schemas for SIFT."""
 
-from typing import Any, Dict, List, Literal, Optional
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 
@@ -22,7 +23,7 @@ class PortfolioTradeRequest(BaseModel):
     company_id: str = Field(..., min_length=1, max_length=64)
     action: Literal["buy", "sell"]
     quantity: float = Field(..., gt=0)
-    price_override: Optional[float] = Field(default=None, gt=0)
+    price_override: float | None = Field(default=None, gt=0)
 
 
 class ShockFeedRequest(BaseModel):
@@ -30,8 +31,8 @@ class ShockFeedRequest(BaseModel):
     headline: str = Field(..., min_length=5, max_length=240)
     content: str = Field(..., min_length=10, max_length=10000)
     source_identifier: str = Field(..., min_length=2, max_length=120)
-    timestamp: Optional[str] = Field(default=None, max_length=64)
-    document_reference: Optional[str] = Field(default=None, max_length=240)
+    timestamp: str | None = Field(default=None, max_length=64)
+    document_reference: str | None = Field(default=None, max_length=240)
     category: Literal[
         "macro_rate",
         "earnings",
@@ -40,20 +41,20 @@ class ShockFeedRequest(BaseModel):
         "market_news",
         "poisoned_document",
     ] = "market_news"
-    scenario_tag: Optional[Literal["real_shock", "fake_shock", "poisoned_document", "custom"]] = "custom"
+    scenario_tag: Literal["real_shock", "fake_shock", "poisoned_document", "custom"] | None = "custom"
     is_fixture: bool = Field(default=True)
 
 
 class ForecastOutcomeRequest(BaseModel):
     forecast_id: str = Field(..., min_length=1, max_length=64)
     actual_class: Literal["outperform", "neutral", "underperform"]
-    actual_relative_return: Optional[float] = None
-    resolved_date: Optional[str] = None
+    actual_relative_return: float | None = None
+    resolved_date: str | None = None
 
 
 class ProviderStatusResponse(BaseModel):
     provider: str
-    model: Optional[str]
+    model: str | None
     configured: bool
     base_url_configured: bool
 

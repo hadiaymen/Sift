@@ -1,8 +1,8 @@
 """Tests for provider-independent LLMClient structured JSON validation and failure handling."""
 
 import json
-import pytest
 
+import pytest
 from app.agents.llm_client import LLMClient, _extract_json_object
 from app.core.config import Settings
 from app.schemas.agents import QuantAgentOutput

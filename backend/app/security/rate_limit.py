@@ -2,7 +2,6 @@
 
 import time
 from collections import defaultdict, deque
-from typing import Deque, Dict
 
 from fastapi import Request, status
 from fastapi.responses import JSONResponse
@@ -15,7 +14,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
     def __init__(self, app, max_requests_per_minute: int = 120) -> None:
         super().__init__(app)
         self.max_requests = max_requests_per_minute
-        self.hits: Dict[str, Deque[float]] = defaultdict(deque)
+        self.hits: dict[str, deque[float]] = defaultdict(deque)
 
     async def dispatch(self, request: Request, call_next):
         if request.url.path == "/api/health":

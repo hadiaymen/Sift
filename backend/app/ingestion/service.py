@@ -5,7 +5,6 @@ import json
 import sqlite3
 import uuid
 from pathlib import Path
-from typing import Dict, Optional
 
 from app.ingestion.parser import ParsedDatasetBundle, parse_file_bytes
 from app.security.audit import record_audit_event
@@ -17,7 +16,7 @@ def ingest_bundle(
     bundle: ParsedDatasetBundle,
     is_fixture: bool = False,
     data_source: str = "upload",
-) -> Dict[str, int]:
+) -> dict[str, int]:
     """Persist a parsed dataset bundle into SQLite inside a transaction."""
     counts = {"companies": 0, "market_records": 0, "documents": 0, "passages": 0, "feed_items": 0, "threats": 0}
     fixture_flag = 1 if is_fixture else 0
@@ -194,16 +193,16 @@ def ingest_file(
     conn: sqlite3.Connection,
     raw_bytes: bytes,
     filename: str,
-    company_code: Optional[str] = None,
+    company_code: str | None = None,
     is_fixture: bool = False,
     data_source: str = "upload",
-) -> Dict[str, int]:
+) -> dict[str, int]:
     """Parse and persist a single uploaded or fixture file."""
     bundle = parse_file_bytes(raw_bytes, filename, company_code=company_code)
     return ingest_bundle(conn, bundle, is_fixture=is_fixture, data_source=data_source)
 
 
-def load_fixture_directory(conn: sqlite3.Connection, fixtures_dir: Path) -> Dict[str, int]:
+def load_fixture_directory(conn: sqlite3.Connection, fixtures_dir: Path) -> dict[str, int]:
     """Load clearly labelled synthetic test fixtures from data/fixtures/."""
     totals = {"companies": 0, "market_records": 0, "documents": 0, "passages": 0, "feed_items": 0, "threats": 0}
     if not fixtures_dir.exists():

@@ -4,10 +4,11 @@ import csv
 import hashlib
 import io
 import json
+import math
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from pypdf import PdfReader
 
@@ -15,7 +16,7 @@ from pypdf import PdfReader
 @dataclass
 class ParsedPassage:
     passage_index: int
-    page_number: Optional[int]
+    page_number: int | None
     section_label: str
     content: str
     content_hash: str
@@ -26,17 +27,17 @@ class ParsedMarketRow:
     company_code: str
     trade_date: str
     close_price: float
-    open_price: Optional[float] = None
-    high_price: Optional[float] = None
-    low_price: Optional[float] = None
-    volume: Optional[float] = None
-    benchmark_close: Optional[float] = None
-    sector: Optional[str] = None
+    open_price: float | None = None
+    high_price: float | None = None
+    low_price: float | None = None
+    volume: float | None = None
+    benchmark_close: float | None = None
+    sector: str | None = None
 
 
 @dataclass
 class ParsedFeedRow:
-    company_code: Optional[str]
+    company_code: str | None
     headline: str
     content: str
     source_identifier: str
@@ -46,20 +47,20 @@ class ParsedFeedRow:
 
 @dataclass
 class ParsedDatasetBundle:
-    companies: Dict[str, Dict[str, str]] = field(default_factory=dict)
-    market_rows: List[ParsedMarketRow] = field(default_factory=list)
-    feed_rows: List[ParsedFeedRow] = field(default_factory=list)
-    documents: List[Dict[str, Any]] = field(default_factory=list)
+    companies: dict[str, dict[str, str]] = field(default_factory=dict)
+    market_rows: list[ParsedMarketRow] = field(default_factory=list)
+    feed_rows: list[ParsedFeedRow] = field(default_factory=list)
+    documents: list[dict[str, Any]] = field(default_factory=list)
 
 
 def sha256_text(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def chunk_text_into_passages(text: str, page_number: Optional[int] = None, max_chars: int = 900) -> List[ParsedPassage]:
+def chunk_text_into_passages(text: str, page_number: int | None = None, max_chars: int = 900) -> list[ParsedPassage]:
     """Split document text into clean, deterministic passages for citation resolution."""
     paragraphs = [p.strip() for p in re.split(r"\n\s*\n", text) if p.strip()]
-    passages: List[ParsedPassage] = []
+    passages: list[ParsedPassage] = []
     idx = 0
     for para in paragraphs:
         if len(para) <= max_chars:
@@ -105,17 +106,17 @@ def chunk_text_into_passages(text: str, page_number: Optional[int] = None, max_c
     return passages
 
 
-def _safe_float(val: Any) -> Optional[float]:
+def _safe_float(val: Any) -> float | None:
     if val is None or val == "":
         return None
     try:
         num = float(str(val).replace(",", "").strip())
-        return num if num == num else None  # NaN check
+        return None if math.isnan(num) else num
     except (ValueError, TypeError):
         return None
 
 
-def _pick(row: Dict[str, Any], *keys: str) -> Optional[str]:
+def _pick(row: dict[str, Any], *keys: str) -> str | None:
     lower_map = {str(k).strip().lower(): v for k, v in row.items()}
     for key in keys:
         if key in lower_map and lower_map[key] not in (None, ""):
@@ -284,7 +285,7 @@ def parse_json_bytes(raw_bytes: bytes, filename: str) -> ParsedDatasetBundle:
     return bundle
 
 
-def parse_text_bytes(raw_bytes: bytes, filename: str, company_code: Optional[str] = None) -> ParsedDatasetBundle:
+def parse_text_bytes(raw_bytes: bytes, filename: str, company_code: str | None = None) -> ParsedDatasetBundle:
     """Parse TXT or Markdown filing documents."""
     text = raw_bytes.decode("utf-8", errors="replace")
     bundle = ParsedDatasetBundle()
@@ -306,10 +307,10 @@ def parse_text_bytes(raw_bytes: bytes, filename: str, company_code: Optional[str
     return bundle
 
 
-def parse_pdf_bytes(raw_bytes: bytes, filename: str, company_code: Optional[str] = None) -> ParsedDatasetBundle:
+def parse_pdf_bytes(raw_bytes: bytes, filename: str, company_code: str | None = None) -> ParsedDatasetBundle:
     """Parse PDF filings page-by-page, preserving page numbers for citations."""
     reader = PdfReader(io.BytesIO(raw_bytes))
-    all_passages: List[ParsedPassage] = []
+    all_passages: list[ParsedPassage] = []
     idx_offset = 0
     inferred_code = company_code
 
@@ -344,7 +345,7 @@ def parse_pdf_bytes(raw_bytes: bytes, filename: str, company_code: Optional[str]
 def parse_file_bytes(
     raw_bytes: bytes,
     filename: str,
-    company_code: Optional[str] = None,
+    company_code: str | None = None,
 ) -> ParsedDatasetBundle:
     """Dispatch file parsing based on extension."""
     ext = Path(filename).suffix.lower()

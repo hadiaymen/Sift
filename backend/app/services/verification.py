@@ -3,11 +3,11 @@
 import re
 import sqlite3
 import uuid
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any
 
 from app.schemas.agents import ClaimInput
 
-STOPWORDS: Set[str] = {
+STOPWORDS: set[str] = {
     "the", "a", "an", "and", "or", "but", "in", "on", "at", "to", "for", "of",
     "with", "by", "from", "is", "was", "are", "were", "be", "been", "has", "have",
     "had", "that", "this", "it", "as", "its", "into", "over", "under", "than",
@@ -17,12 +17,12 @@ POSITIVE_WORDS = {"increased", "rose", "grew", "growth", "profit", "surplus", "e
 NEGATIVE_WORDS = {"decreased", "fell", "declined", "decline", "loss", "deficit", "contracted", "underperformed", "missed", "weak", "lower"}
 
 
-def _tokenize(text: str) -> Set[str]:
+def _tokenize(text: str) -> set[str]:
     tokens = re.findall(r"[a-z0-9.%]+", text.lower())
     return {t for t in tokens if len(t) > 2 and t not in STOPWORDS}
 
 
-def _extract_numbers(text: str) -> Set[str]:
+def _extract_numbers(text: str) -> set[str]:
     return set(re.findall(r"\d+(?:\.\d+)?%?", text))
 
 
@@ -36,7 +36,7 @@ def _detect_polarity_contradiction(claim_text: str, passage_text: str) -> bool:
     return (c_pos and not c_neg and p_neg and not p_pos) or (c_neg and not c_pos and p_pos and not p_neg)
 
 
-def _evaluate_alignment(claim_text: str, passage_text: str) -> Tuple[str, str]:
+def _evaluate_alignment(claim_text: str, passage_text: str) -> tuple[str, str]:
     c_tokens = _tokenize(claim_text)
     p_tokens = _tokenize(passage_text)
     if not c_tokens or not p_tokens:
@@ -68,10 +68,10 @@ def verify_and_store_claims(
     research_id: str,
     company_id: str,
     agent_name: str,
-    claims: List[ClaimInput],
-) -> List[Dict[str, Any]]:
+    claims: list[ClaimInput],
+) -> list[dict[str, Any]]:
     """Resolve citations against indexed dataset passages and persist verification results."""
-    results: List[Dict[str, Any]] = []
+    results: list[dict[str, Any]] = []
 
     for c in claims:
         claim_id = f"clm_{uuid.uuid4().hex[:12]}"

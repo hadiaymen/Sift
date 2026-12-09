@@ -3,10 +3,10 @@
 import json
 import re
 from dataclasses import dataclass
-from typing import Optional, Type, TypeVar
+from typing import TypeVar
 
 import httpx
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from app.core.config import Settings, get_settings
 from app.core.logging import logger
@@ -18,9 +18,9 @@ T = TypeVar("T", bound=BaseModel)
 class LLMExecutionResult:
     executed: bool
     provider: str
-    model: Optional[str]
-    raw_text: Optional[str] = None
-    error: Optional[str] = None
+    model: str | None
+    raw_text: str | None = None
+    error: str | None = None
 
 
 def _extract_json_object(text: str) -> dict:
@@ -40,7 +40,7 @@ def _extract_json_object(text: str) -> dict:
 class LLMClient:
     """Configurable, provider-independent structured JSON LLM client."""
 
-    def __init__(self, settings: Optional[Settings] = None) -> None:
+    def __init__(self, settings: Settings | None = None) -> None:
         self.settings = settings or get_settings()
 
     @property
@@ -51,8 +51,8 @@ class LLMClient:
         self,
         system_prompt: str,
         user_prompt: str,
-        schema_cls: Type[T],
-    ) -> tuple[Optional[T], LLMExecutionResult]:
+        schema_cls: type[T],
+    ) -> tuple[T | None, LLMExecutionResult]:
         """Call the configured LLM provider with retries and validate output against schema_cls."""
         provider = self.settings.llm_provider.strip().lower()
         model = self.settings.llm_model.strip()
@@ -73,7 +73,7 @@ class LLMClient:
             f"OUTPUT FORMAT: Respond with ONLY a valid JSON object matching this schema:\n{schema_json}"
         )
 
-        last_err: Optional[str] = None
+        last_err: str | None = None
         for attempt in range(self.settings.llm_max_retries + 1):
             try:
                 raw_text = await self._dispatch_request(provider, model, augmented_system, user_prompt)
@@ -85,7 +85,15 @@ class LLMClient:
                     model=model,
                     raw_text=raw_text,
                 )
-            except Exception as exc:
+            except (
+                httpx.HTTPError,
+                json.JSONDecodeError,
+                ValidationError,
+                ValueError,
+                TypeError,
+                KeyError,
+                IndexError,
+            ) as exc:
                 last_err = f"{type(exc).__name__}: {str(exc)[:200]}"
                 logger.warning("LLM call attempt %d failed for provider=%s: %s", attempt + 1, provider, last_err)
 

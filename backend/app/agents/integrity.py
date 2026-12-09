@@ -2,7 +2,6 @@
 
 import sqlite3
 from collections import Counter
-from typing import List, Optional, Tuple
 
 from app.agents.llm_client import LLMClient
 from app.agents.prompts import INTEGRITY_SYSTEM_PROMPT
@@ -11,11 +10,11 @@ from app.security.sanitizer import inspect_and_sanitize_text, wrap_untrusted_con
 
 
 def _deterministic_integrity_output(
-    feeds: List[sqlite3.Row],
-    passages: List[sqlite3.Row],
+    feeds: list[sqlite3.Row],
+    passages: list[sqlite3.Row],
 ) -> IntegrityAgentOutput:
-    threats: List[ThreatFinding] = []
-    notes: List[str] = []
+    threats: list[ThreatFinding] = []
+    notes: list[str] = []
 
     for f in feeds:
         san = inspect_and_sanitize_text(f"{f['headline']}\n{f['content']}")
@@ -87,7 +86,7 @@ async def run_integrity_agent(
     conn: sqlite3.Connection,
     company_id: str,
     llm_client: LLMClient,
-) -> Tuple[IntegrityAgentOutput, bool, Optional[str]]:
+) -> tuple[IntegrityAgentOutput, bool, str | None]:
     """Execute Integrity Agent on company feeds and passages."""
     feeds = conn.execute(
         """

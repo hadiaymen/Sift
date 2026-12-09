@@ -6,8 +6,8 @@ import json
 import sqlite3
 import time
 import uuid
-from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from datetime import UTC, datetime
+from typing import Any
 
 from app.agents.fundamental import run_fundamental_agent
 from app.agents.integrity import run_integrity_agent
@@ -61,14 +61,14 @@ def _save_agent_run(
     agent_role: str,
     stance: str,
     summary: str,
-    arguments: List[str],
-    risks: List[str],
-    metrics: Dict[str, Any],
-    rebuttals: List[str],
+    arguments: list[str],
+    risks: list[str],
+    metrics: dict[str, Any],
+    rebuttals: list[str],
     confidence: float,
     duration_ms: int,
     ai_executed: bool,
-    error_message: Optional[str],
+    error_message: str | None,
 ) -> None:
     run_id = f"run_{uuid.uuid4().hex[:10]}"
     finding_id = f"fnd_{uuid.uuid4().hex[:10]}"
@@ -109,9 +109,9 @@ async def execute_research_workflow(
     company_id: str,
     horizon_days: int = 30,
     force_rerun: bool = False,
-    parent_research_id: Optional[str] = None,
-    llm_client: Optional[LLMClient] = None,
-) -> Dict[str, Any]:
+    parent_research_id: str | None = None,
+    llm_client: LLMClient | None = None,
+) -> dict[str, Any]:
     """Run the complete 5-agent research, debate, verification, and forecasting workflow."""
     comp = conn.execute("SELECT * FROM companies WHERE company_id = ?", (company_id,)).fetchone()
     if not comp:
@@ -214,7 +214,7 @@ async def execute_research_workflow(
         )
 
     # Step 2: Independent Citation Verification Engine
-    verified_claims: List[Dict[str, Any]] = []
+    verified_claims: list[dict[str, Any]] = []
     for agent_name, claims in [
         ("quant", quant_out.claims),
         ("fundamental", fund_out.claims),
@@ -263,7 +263,7 @@ async def execute_research_workflow(
     )
 
     # Step 4: Compute diff if this is a rerun from a parent session (e.g. Market Shock Lab)
-    diff_summary: Dict[str, Any] = {}
+    diff_summary: dict[str, Any] = {}
     if parent_research_id:
         prev_fc = conn.execute(
             "SELECT * FROM forecasts WHERE research_id = ? ORDER BY version DESC LIMIT 1",
@@ -285,7 +285,7 @@ async def execute_research_workflow(
             }
 
     any_ai = any([quant_ai, fund_ai, sent_ai, int_ai, judge_ai])
-    completed_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    completed_at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     conn.execute(
         """
         UPDATE research_sessions

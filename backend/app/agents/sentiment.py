@@ -2,7 +2,6 @@
 
 import sqlite3
 from collections import Counter
-from typing import List, Optional, Tuple
 
 from app.agents.llm_client import LLMClient
 from app.agents.prompts import SENTIMENT_SYSTEM_PROMPT
@@ -13,7 +12,7 @@ POS_SENT = {"upgrade", "outperform", "surge", "rally", "expansion", "strong", "p
 NEG_SENT = {"downgrade", "fraud", "probe", "penalty", "hike", "slump", "weak", "negative", "miss", "investigation", "default"}
 
 
-def _deterministic_sentiment_output(feeds: List[sqlite3.Row]) -> SentimentAgentOutput:
+def _deterministic_sentiment_output(feeds: list[sqlite3.Row]) -> SentimentAgentOutput:
     if not feeds:
         return SentimentAgentOutput(
             stance="neutral",
@@ -27,8 +26,8 @@ def _deterministic_sentiment_output(feeds: List[sqlite3.Row]) -> SentimentAgentO
             confidence=0.25,
         )
 
-    pos_drivers: List[str] = []
-    neg_drivers: List[str] = []
+    pos_drivers: list[str] = []
+    neg_drivers: list[str] = []
     headline_counts = Counter(f["headline"].strip().lower() for f in feeds)
     coordinated = [f"Repeated headline detected ({cnt}x): {hl}" for hl, cnt in headline_counts.items() if cnt > 1]
 
@@ -43,7 +42,7 @@ def _deterministic_sentiment_output(feeds: List[sqlite3.Row]) -> SentimentAgentO
         elif n_hits > p_hits:
             neg_drivers.append(f"[{f['source_identifier']}] {f['headline']}")
 
-    contradictions: List[str] = []
+    contradictions: list[str] = []
     if pos_drivers and neg_drivers:
         contradictions.append(
             f"Conflicting sentiment detected: {len(pos_drivers)} positive vs {len(neg_drivers)} negative feed items."
@@ -73,7 +72,7 @@ async def run_sentiment_agent(
     conn: sqlite3.Connection,
     company_id: str,
     llm_client: LLMClient,
-) -> Tuple[SentimentAgentOutput, bool, Optional[str]]:
+) -> tuple[SentimentAgentOutput, bool, str | None]:
     """Execute Sentiment Agent on company and macro feed items."""
     feeds = conn.execute(
         """

@@ -3,8 +3,8 @@
 import math
 import sqlite3
 import uuid
-from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from datetime import UTC, datetime
+from typing import Any
 
 import numpy as np
 
@@ -44,7 +44,7 @@ def get_or_create_default_account(conn: sqlite3.Connection) -> sqlite3.Row:
         INSERT INTO portfolio_snapshots (account_id, snapshot_date, total_value, cash_balance, invested_value, drawdown_pct)
         VALUES (?, ?, ?, ?, 0.0, 0.0)
         """,
-        (account_id, datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), settings.default_capital, settings.default_capital),
+        (account_id, datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), settings.default_capital, settings.default_capital),
     )
     return conn.execute("SELECT * FROM portfolio_accounts WHERE account_id = ?", (account_id,)).fetchone()
 
@@ -56,11 +56,11 @@ def reset_or_configure_account(
     max_position_weight: float,
     max_sector_weight: float,
     max_drawdown_pct: float,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Reset or create the paper portfolio account with new risk parameters."""
     conn.execute("DELETE FROM portfolio_accounts")
     account_id = f"acct_{uuid.uuid4().hex[:8]}"
-    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     conn.execute(
         """
         INSERT INTO portfolio_accounts
@@ -96,7 +96,7 @@ def reset_or_configure_account(
     return get_portfolio_summary(conn)
 
 
-def _latest_company_price(conn: sqlite3.Connection, company_id: str) -> Optional[float]:
+def _latest_company_price(conn: sqlite3.Connection, company_id: str) -> float | None:
     row = conn.execute(
         """
         SELECT close_price FROM market_records
@@ -113,8 +113,8 @@ def execute_paper_trade(
     company_id: str,
     action: str,
     quantity: float,
-    price_override: Optional[float] = None,
-) -> Dict[str, Any]:
+    price_override: float | None = None,
+) -> dict[str, Any]:
     """Validate and execute a simulated paper trade under strict backend risk limits."""
     acct = get_or_create_default_account(conn)
     comp = conn.execute("SELECT * FROM companies WHERE company_id = ?", (company_id,)).fetchone()
@@ -239,7 +239,7 @@ def execute_paper_trade(
         """,
         (
             acct["account_id"],
-            datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
             summary["total_value"],
             summary["cash_balance"],
             summary["invested_value"],
@@ -256,7 +256,7 @@ def execute_paper_trade(
     return get_portfolio_summary(conn)
 
 
-def get_portfolio_summary(conn: sqlite3.Connection) -> Dict[str, Any]:
+def get_portfolio_summary(conn: sqlite3.Connection) -> dict[str, Any]:
     """Compute deterministic portfolio valuation, weights, sector exposure, and risk metrics."""
     acct = get_or_create_default_account(conn)
     rows = conn.execute(
@@ -264,9 +264,9 @@ def get_portfolio_summary(conn: sqlite3.Connection) -> Dict[str, Any]:
         (acct["account_id"],),
     ).fetchall()
 
-    positions: List[Dict[str, Any]] = []
+    positions: list[dict[str, Any]] = []
     invested_value = 0.0
-    sector_totals: Dict[str, float] = {}
+    sector_totals: dict[str, float] = {}
 
     for r in rows:
         latest = _latest_company_price(conn, r["company_id"]) or float(r["current_price"])
@@ -318,19 +318,16 @@ def get_portfolio_summary(conn: sqlite3.Connection) -> Dict[str, Any]:
     peak = initial_cap
     max_drawdown = 0.0
     for s in snapshots:
-        if s["total_value"] > peak:
-            peak = s["total_value"]
+        peak = max(peak, s["total_value"])
         dd = (peak - s["total_value"]) / peak if peak > 0 else 0.0
-        if dd > max_drawdown:
-            max_drawdown = dd
-    if total_value > peak:
-        peak = total_value
+        max_drawdown = max(max_drawdown, dd)
+    peak = max(peak, total_value)
     current_drawdown = max(0.0, (peak - total_value) / peak) if peak > 0 else 0.0
     max_drawdown = max(max_drawdown, current_drawdown)
 
     # Volatility & Sharpe only when >= 5 snapshot returns exist
-    volatility_annualized: Optional[float] = None
-    sharpe_ratio: Optional[float] = None
+    volatility_annualized: float | None = None
+    sharpe_ratio: float | None = None
     if len(snapshots) >= 6:
         vals = np.array([s["total_value"] for s in snapshots], dtype=float)
         rets = np.diff(vals) / np.where(vals[:-1] > 0, vals[:-1], 1.0)
@@ -341,7 +338,7 @@ def get_portfolio_summary(conn: sqlite3.Connection) -> Dict[str, Any]:
                 mean_ret = float(np.mean(rets))
                 sharpe_ratio = round((mean_ret * 252) / (std * math.sqrt(252)), 4)
 
-    warnings: List[str] = []
+    warnings: list[str] = []
     if current_drawdown >= float(acct["max_drawdown_pct"]) * 0.8:
         warnings.append(f"Portfolio drawdown ({current_drawdown:.2%}) is approaching or exceeding limit ({float(acct['max_drawdown_pct']):.2%}).")
     for p in positions:

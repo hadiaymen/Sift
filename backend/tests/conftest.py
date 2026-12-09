@@ -1,8 +1,7 @@
 """Pytest configuration and isolated temporary database fixture."""
 
-import os
-from pathlib import Path
 import sys
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient

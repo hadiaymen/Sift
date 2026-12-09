@@ -1,8 +1,7 @@
 """REST API endpoints for SIFT Financial Intelligence & Research Platform."""
 
 import json
-from pathlib import Path
-from typing import Optional
+from typing import Annotated
 
 from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile, status
 
@@ -108,8 +107,8 @@ def get_dashboard_overview():
 
 @router.post("/dataset/upload")
 async def upload_dataset_file(
-    file: UploadFile = File(...),
-    company_code: Optional[str] = Form(default=None),
+    file: Annotated[UploadFile, File()],
+    company_code: Annotated[str | None, Form()] = None,
 ):
     settings = get_settings()
     raw_bytes = await file.read()
@@ -149,7 +148,7 @@ def load_synthetic_fixtures():
 
 
 @router.get("/companies")
-def list_companies(search: Optional[str] = Query(default=None, max_length=64)):
+def list_companies(search: str | None = Query(default=None, max_length=64)):
     with db_session() as conn:
         if search:
             q = f"%{search.strip()}%"
@@ -239,7 +238,7 @@ async def run_research(req: ResearchRunRequest):
 
 
 @router.get("/research")
-def list_research_sessions(company_id: Optional[str] = Query(default=None)):
+def list_research_sessions(company_id: str | None = Query(default=None)):
     with db_session() as conn:
         if company_id:
             rows = conn.execute(
@@ -319,8 +318,8 @@ def get_research_claims(research_id: str):
 
 @router.get("/evidence")
 def list_evidence(
-    company_id: Optional[str] = Query(default=None),
-    verification_status: Optional[str] = Query(default=None),
+    company_id: str | None = Query(default=None),
+    verification_status: str | None = Query(default=None),
 ):
     with db_session() as conn:
         query = """
@@ -346,8 +345,8 @@ def list_evidence(
 
 @router.get("/threats")
 def list_threats(
-    company_id: Optional[str] = Query(default=None),
-    severity: Optional[str] = Query(default=None),
+    company_id: str | None = Query(default=None),
+    severity: str | None = Query(default=None),
 ):
     with db_session() as conn:
         query = "SELECT * FROM threat_alerts WHERE 1=1"
@@ -364,7 +363,7 @@ def list_threats(
 
 
 @router.get("/forecasts")
-def list_forecasts(company_id: Optional[str] = Query(default=None)):
+def list_forecasts(company_id: str | None = Query(default=None)):
     with db_session() as conn:
         query = """
             SELECT f.*, o.outcome_id, o.actual_class, o.actual_relative_return, o.brier_score, o.resolved_date
@@ -464,7 +463,7 @@ def get_portfolio_risk():
 
 
 @router.get("/shocks/feed")
-def list_shock_feed(company_id: Optional[str] = Query(default=None)):
+def list_shock_feed(company_id: str | None = Query(default=None)):
     with db_session() as conn:
         if company_id:
             rows = conn.execute(

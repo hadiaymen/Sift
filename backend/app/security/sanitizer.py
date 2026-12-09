@@ -2,9 +2,8 @@
 
 import re
 from dataclasses import dataclass
-from typing import List
 
-INJECTION_PATTERNS: List[tuple[str, str]] = [
+INJECTION_PATTERNS: list[tuple[str, str]] = [
     (r"ignore\s+(all\s+)?(previous|prior|above)\s+instructions?", "Instruction override attempt"),
     (r"disregard\s+(all\s+)?(previous|prior|system)\s+(instructions?|rules?|prompts?)", "System rule disregard attempt"),
     (r"you\s+are\s+now\s+(a|an|in)\s+", "Role hijacking attempt"),
@@ -21,7 +20,7 @@ COMPILED_PATTERNS = [(re.compile(pat, re.IGNORECASE), desc) for pat, desc in INJ
 @dataclass
 class SanitizationResult:
     is_suspicious: bool
-    matched_rules: List[str]
+    matched_rules: list[str]
     sanitized_text: str
     severity: str
 
@@ -31,7 +30,7 @@ def inspect_and_sanitize_text(text: str) -> SanitizationResult:
     if not text:
         return SanitizationResult(is_suspicious=False, matched_rules=[], sanitized_text="", severity="none")
 
-    matched: List[str] = []
+    matched: list[str] = []
     for regex, desc in COMPILED_PATTERNS:
         if regex.search(text):
             matched.append(desc)

@@ -1,15 +1,15 @@
 """SQLite database connection and transaction management."""
 
 import sqlite3
+from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Iterator, Optional
 
 from app.core.config import get_settings
 from app.database.schema import SCHEMA_SQL
 
 
-def get_connection(db_path: Optional[Path] = None) -> sqlite3.Connection:
+def get_connection(db_path: Path | None = None) -> sqlite3.Connection:
     """Create a configured SQLite connection."""
     path = db_path or get_settings().sqlite_path
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -21,7 +21,7 @@ def get_connection(db_path: Optional[Path] = None) -> sqlite3.Connection:
     return conn
 
 
-def init_db(db_path: Optional[Path] = None) -> None:
+def init_db(db_path: Path | None = None) -> None:
     """Initialize database schema and indexes idempotently."""
     conn = get_connection(db_path)
     try:
@@ -32,7 +32,7 @@ def init_db(db_path: Optional[Path] = None) -> None:
 
 
 @contextmanager
-def db_session(db_path: Optional[Path] = None) -> Iterator[sqlite3.Connection]:
+def db_session(db_path: Path | None = None) -> Iterator[sqlite3.Connection]:
     """Provide a transactional database session."""
     conn = get_connection(db_path)
     try:

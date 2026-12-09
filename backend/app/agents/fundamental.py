@@ -2,7 +2,6 @@
 
 import re
 import sqlite3
-from typing import List, Optional, Tuple
 
 from app.agents.llm_client import LLMClient
 from app.agents.prompts import FUNDAMENTAL_SYSTEM_PROMPT
@@ -13,7 +12,7 @@ POS_FUND_WORDS = ("revenue growth", "margin expansion", "ebitda", "net profit", 
 NEG_FUND_WORDS = ("margin compression", "net loss", "debt increase", "impairment", "litigation", "decline", "headwind", "default")
 
 
-def _deterministic_fundamental_output(passages: List[sqlite3.Row]) -> FundamentalAgentOutput:
+def _deterministic_fundamental_output(passages: list[sqlite3.Row]) -> FundamentalAgentOutput:
     if not passages:
         return FundamentalAgentOutput(
             stance="neutral",
@@ -26,9 +25,9 @@ def _deterministic_fundamental_output(passages: List[sqlite3.Row]) -> Fundamenta
             confidence=0.2,
         )
 
-    strengths: List[str] = []
-    weaknesses: List[str] = []
-    claims: List[ClaimInput] = []
+    strengths: list[str] = []
+    weaknesses: list[str] = []
+    claims: list[ClaimInput] = []
 
     for p in passages[:12]:
         text = p["content"]
@@ -93,7 +92,7 @@ async def run_fundamental_agent(
     conn: sqlite3.Connection,
     company_id: str,
     llm_client: LLMClient,
-) -> Tuple[FundamentalAgentOutput, bool, Optional[str]]:
+) -> tuple[FundamentalAgentOutput, bool, str | None]:
     """Execute Fundamental Agent on indexed passages for company_id."""
     passages = conn.execute(
         """

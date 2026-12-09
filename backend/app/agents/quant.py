@@ -2,7 +2,7 @@
 
 import math
 import sqlite3
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 import numpy as np
 
@@ -11,7 +11,7 @@ from app.agents.prompts import QUANT_SYSTEM_PROMPT
 from app.schemas.agents import QuantAgentOutput
 
 
-def compute_quant_metrics(conn: sqlite3.Connection, company_id: str) -> Dict[str, Any]:
+def compute_quant_metrics(conn: sqlite3.Connection, company_id: str) -> dict[str, Any]:
     """Compute deterministic quantitative metrics strictly from company market_records."""
     rows = conn.execute(
         """
@@ -46,7 +46,7 @@ def compute_quant_metrics(conn: sqlite3.Connection, company_id: str) -> Dict[str
 
     # Volume spike detection
     volumes = [float(r["volume"]) for r in rows if r["volume"] is not None]
-    vol_zscore: Optional[float] = None
+    vol_zscore: float | None = None
     if len(volumes) >= 5:
         v_arr = np.array(volumes, dtype=float)
         v_std = float(np.std(v_arr[:-1], ddof=1))
@@ -55,8 +55,8 @@ def compute_quant_metrics(conn: sqlite3.Connection, company_id: str) -> Dict[str
 
     # Benchmark-relative return where benchmark_close is available
     bench_vals = [r["benchmark_close"] for r in rows]
-    bench_return: Optional[float] = None
-    excess_return: Optional[float] = None
+    bench_return: float | None = None
+    excess_return: float | None = None
     if bench_vals[0] is not None and bench_vals[-1] is not None and float(bench_vals[0]) > 0:
         bench_return = (float(bench_vals[-1]) - float(bench_vals[0])) / float(bench_vals[0])
         excess_return = total_return - bench_return
@@ -78,7 +78,7 @@ def compute_quant_metrics(conn: sqlite3.Connection, company_id: str) -> Dict[str
     }
 
 
-def _deterministic_quant_output(metrics: Dict[str, Any]) -> QuantAgentOutput:
+def _deterministic_quant_output(metrics: dict[str, Any]) -> QuantAgentOutput:
     if metrics.get("insufficient_data"):
         return QuantAgentOutput(
             stance="neutral",
@@ -101,19 +101,19 @@ def _deterministic_quant_output(metrics: Dict[str, Any]) -> QuantAgentOutput:
     elif ref_ret < -0.03:
         stance = "bearish"
 
-    signals: List[str] = [f"Total period return: {tot:.2%} over {metrics['observations']} trading sessions."]
+    signals: list[str] = [f"Total period return: {tot:.2%} over {metrics['observations']} trading sessions."]
     if excess is not None:
         signals.append(f"Benchmark-relative excess return: {excess:+.2%}.")
     if metrics.get("sma_5") and metrics.get("sma_20"):
         rel = "above" if metrics["sma_5"] > metrics["sma_20"] else "below"
         signals.append(f"5-day SMA ({metrics['sma_5']}) is {rel} 20-day SMA ({metrics['sma_20']}).")
 
-    anomalies: List[str] = []
+    anomalies: list[str] = []
     vz = metrics.get("latest_volume_zscore")
     if vz is not None and abs(vz) >= 2.0:
         anomalies.append(f"Unusual latest session volume (z-score={vz:+.2f}).")
 
-    risks: List[str] = [f"Historical max drawdown observed: {metrics['max_drawdown_pct']:.2%}."]
+    risks: list[str] = [f"Historical max drawdown observed: {metrics['max_drawdown_pct']:.2%}."]
     if metrics.get("annualized_volatility") is not None:
         risks.append(f"Annualized volatility: {metrics['annualized_volatility']:.2%}.")
 
@@ -134,7 +134,7 @@ async def run_quant_agent(
     conn: sqlite3.Connection,
     company_id: str,
     llm_client: LLMClient,
-) -> Tuple[QuantAgentOutput, bool, Optional[str]]:
+) -> tuple[QuantAgentOutput, bool, str | None]:
     """Execute Quant Agent with deterministic calculations and optional LLM reasoning."""
     metrics = compute_quant_metrics(conn, company_id)
     det_out = _deterministic_quant_output(metrics)

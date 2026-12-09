@@ -2,8 +2,8 @@
 
 import sqlite3
 import uuid
-from datetime import datetime, timezone
-from typing import Any, Dict
+from datetime import UTC, datetime
+from typing import Any
 
 from app.agents.orchestrator import execute_research_workflow
 from app.portfolio.engine import get_portfolio_summary
@@ -12,14 +12,14 @@ from app.security.audit import record_audit_event
 from app.security.sanitizer import inspect_and_sanitize_text
 
 
-def submit_shock_feed_item(conn: sqlite3.Connection, req: ShockFeedRequest) -> Dict[str, Any]:
+def submit_shock_feed_item(conn: sqlite3.Connection, req: ShockFeedRequest) -> dict[str, Any]:
     """Validate, sanitize, and store a new market feed item with initial trust_status='unverified'."""
     comp = conn.execute("SELECT * FROM companies WHERE company_id = ?", (req.company_id,)).fetchone()
     if not comp:
         raise ValueError(f"Company '{req.company_id}' not found.")
 
     feed_id = f"feed_{uuid.uuid4().hex[:12]}"
-    ts = req.timestamp or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    ts = req.timestamp or datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     san = inspect_and_sanitize_text(f"{req.headline}\n{req.content}")
 
     # All incoming feed items start as 'unverified' (or 'flagged' if prompt injection detected)
@@ -86,7 +86,7 @@ def submit_shock_feed_item(conn: sqlite3.Connection, req: ShockFeedRequest) -> D
     }
 
 
-async def rerun_analysis_after_shock(conn: sqlite3.Connection, feed_id: str) -> Dict[str, Any]:
+async def rerun_analysis_after_shock(conn: sqlite3.Connection, feed_id: str) -> dict[str, Any]:
     """Rerun research workflow for the company associated with feed_id and compute before/after diff."""
     feed = conn.execute("SELECT * FROM feed_items WHERE feed_id = ?", (feed_id,)).fetchone()
     if not feed:

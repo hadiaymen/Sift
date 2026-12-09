@@ -1,12 +1,11 @@
 """Input validation, safe file handling, and path traversal protection."""
 
 from pathlib import Path
-from typing import Set
 
 from fastapi import HTTPException, UploadFile, status
 
-ALLOWED_EXTENSIONS: Set[str] = {".csv", ".json", ".txt", ".pdf", ".md"}
-ALLOWED_MIME_TYPES: Set[str] = {
+ALLOWED_EXTENSIONS: set[str] = {".csv", ".json", ".txt", ".pdf", ".md"}
+ALLOWED_MIME_TYPES: set[str] = {
     "text/csv",
     "application/csv",
     "application/vnd.ms-excel",
