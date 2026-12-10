@@ -1,4 +1,5 @@
 import React from "react";
+import Link from "next/link";
 import { AlertTriangle, CheckCircle2, HelpCircle, Info, ShieldAlert, XCircle } from "lucide-react";
 
 export function Card({
@@ -24,15 +25,47 @@ export function PageHeader({
   subtitle: string;
   actions?: React.ReactNode;
 }) {
+  const navLinks = [
+    { href: "/", label: "Overview" },
+    { href: "/ai-intelligence", label: "AI Research" },
+    { href: "/debate", label: "Debate" },
+    { href: "/evidence", label: "Evidence" },
+    { href: "/threats", label: "Threats" },
+    { href: "/forecasts", label: "Forecasts" },
+    { href: "/portfolio", label: "Portfolio" },
+    { href: "/shock-lab", label: "Shock Lab" },
+  ];
+
   return (
-    <div className="mb-8 flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
-      <div className="min-w-0">
-        <h1 className="text-3xl font-bold tracking-[-0.75px] text-[#DAF1DE] sm:text-[44px] sm:leading-[1.18]">
-          {title}
-        </h1>
-        <p className="mt-2 text-sm leading-6 text-[#8EB69B] sm:text-[15px]">{subtitle}</p>
+    <div className="mb-8">
+      <nav
+        aria-label="Quick navigation"
+        className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#8EB69B]/20 bg-[#0B2B26]/80 px-4 py-2.5"
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          {navLinks.map((item) => (
+            <Link
+              key={item.href}
+              href={item.href}
+              className="rounded-full px-3 py-1 text-xs font-medium text-[#DAF1DE] hover:bg-[#163832] transition-colors"
+            >
+              {item.label}
+            </Link>
+          ))}
+        </div>
+        <span className="font-mono text-[11px] text-[#8EB69B]">
+          Educational &amp; paper-trading use only · Not investment advice
+        </span>
+      </nav>
+      <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
+        <div className="min-w-0">
+          <h1 className="text-3xl font-bold tracking-[-0.75px] text-[#DAF1DE] sm:text-[44px] sm:leading-[1.18]">
+            {title}
+          </h1>
+          <p className="mt-2 text-sm leading-6 text-[#8EB69B] sm:text-[15px]">{subtitle}</p>
+        </div>
+        {actions && <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}
       </div>
-      {actions && <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}
     </div>
   );
 }

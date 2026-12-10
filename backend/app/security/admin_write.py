@@ -9,7 +9,7 @@ from app.core.config import get_settings
 
 def require_admin_write_access(request: Request) -> None:
     settings = get_settings()
-    if settings.env.strip().lower() in {"development", "dev", "test"}:
+    if settings.env.strip().lower() in {"development", "dev", "test", "demo"}:
         return
     expected_key = settings.admin_api_key
     if not expected_key:

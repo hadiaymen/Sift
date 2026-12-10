@@ -49,6 +49,7 @@ class Settings(BaseSettings):
     alpha_vantage_daily_limit: int = Field(default=25, ge=1, le=10000)
     provider_timeout_seconds: int = Field(default=15, ge=3, le=120)
     enable_dev_yfinance: bool = Field(default=False)
+    strict_dataset_only: bool = Field(default=False)
 
     # Portfolio Defaults
     default_capital: float = Field(default=1_000_000.0, gt=0)

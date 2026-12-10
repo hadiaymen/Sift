@@ -18,7 +18,12 @@ from app.agents.sentiment import run_sentiment_agent
 from app.core.config import get_settings
 from app.forecasting.engine import create_forecast
 from app.forecasting.model import SUPPORTED_HORIZONS, forecast_company_instruments
+from app.forecasting.research_forecaster import (
+    apply_clean_shock_adjustment,
+    synthesize_research_forecast,
+)
 from app.security.audit import record_audit_event
+from app.security.guardrails import apply_judge_guardrails
 from app.services.verification import verify_and_store_claims
 
 
@@ -159,6 +164,33 @@ async def execute_research_workflow(
     )
     conn.commit()
 
+    try:
+        return await _run_research_pipeline(
+            conn=conn,
+            research_id=research_id,
+            company_id=company_id,
+            horizon_days=horizon_days,
+            parent_research_id=parent_research_id,
+            client=client,
+        )
+    except Exception:
+        conn.execute(
+            "UPDATE research_sessions SET status = 'failed' WHERE research_id = ?",
+            (research_id,),
+        )
+        conn.commit()
+        raise
+
+
+async def _run_research_pipeline(
+    *,
+    conn: sqlite3.Connection,
+    research_id: str,
+    company_id: str,
+    horizon_days: int,
+    parent_research_id: str | None,
+    client: LLMClient,
+) -> dict[str, Any]:
     # Step 1: Run 4 independent specialist agents concurrently
     t0 = time.perf_counter()
     (quant_res, fund_res, sent_res, int_res) = await asyncio.gather(
@@ -233,11 +265,20 @@ async def execute_research_workflow(
                 verify_and_store_claims(conn, research_id, company_id, agent_name, claims)
             )
 
-    # Step 3: Judge Agent qualitative synthesis
+    # Step 3: Judge Agent qualitative synthesis + output guardrails
     tj = time.perf_counter()
-    judge_out, judge_ai, judge_err = await run_judge_agent(
+    raw_judge_out, judge_ai, judge_err = await run_judge_agent(
         company_id, quant_out, fund_out, sent_out, int_out, verified_claims, client
     )
+    judge_out, guardrail_hits = apply_judge_guardrails(raw_judge_out)
+    if guardrail_hits:
+        record_audit_event(
+            conn,
+            event_type="guardrail_sanitized_output",
+            resource_type="research_session",
+            resource_id=research_id,
+            details={"company_id": company_id, "rules": guardrail_hits},
+        )
     judge_ms = int((time.perf_counter() - tj) * 1000)
 
     _save_agent_run(
@@ -257,23 +298,37 @@ async def execute_research_workflow(
     selected_model_forecast = next(
         (
             result for result in model_forecast_results
-            if result["horizon_sessions"] == selected_horizon and result["status"] == "available"
+            if result.get("horizon_sessions") == selected_horizon and result.get("status") == "available"
         ),
         None,
     )
     forecast = None
+    verified_refs = [
+        f"{c['document_name']}:{c['passage_id']}"
+        for c in verified_claims
+        if c["verification_status"] == "verified" and c.get("passage_id")
+    ][:6]
     if selected_model_forecast:
+        p_out, p_neu, p_und, model_rationale, _ = apply_clean_shock_adjustment(
+            conn,
+            company_id,
+            int_out,
+            selected_model_forecast["prob_rise"],
+            selected_model_forecast["prob_stable"],
+            selected_model_forecast["prob_fall"],
+            selected_model_forecast["rationale"],
+        )
         forecast = create_forecast(
             conn=conn,
             research_id=research_id,
             company_id=company_id,
             horizon_days=horizon_days,
-            prob_outperform=selected_model_forecast["prob_rise"],
-            prob_neutral=selected_model_forecast["prob_stable"],
-            prob_underperform=selected_model_forecast["prob_fall"],
-            confidence=selected_model_forecast["confidence"],
-            rationale=selected_model_forecast["rationale"],
-            supporting_evidence=[],
+            prob_outperform=p_out,
+            prob_neutral=p_neu,
+            prob_underperform=p_und,
+            confidence=max(p_out, p_neu, p_und),
+            rationale=model_rationale,
+            supporting_evidence=verified_refs,
             expected_relative_return=None,
             uncertainty_note=(
                 f"Model test Brier score: {selected_model_forecast['test_brier_score']:.4f}; "
@@ -283,7 +338,34 @@ async def execute_research_workflow(
             ),
         )
     else:
-        conn.execute("UPDATE forecasts SET is_active = 0 WHERE company_id = ?", (company_id,))
+        research_forecast = synthesize_research_forecast(
+            conn=conn,
+            company_id=company_id,
+            horizon_days=horizon_days,
+            quant=quant_out,
+            fundamental=fund_out,
+            sentiment=sent_out,
+            integrity=int_out,
+            judge=judge_out,
+            verified_claims=verified_claims,
+        )
+        if research_forecast is not None:
+            forecast = create_forecast(
+                conn=conn,
+                research_id=research_id,
+                company_id=company_id,
+                horizon_days=horizon_days,
+                prob_outperform=research_forecast["prob_outperform"],
+                prob_neutral=research_forecast["prob_neutral"],
+                prob_underperform=research_forecast["prob_underperform"],
+                confidence=research_forecast["confidence"],
+                rationale=research_forecast["rationale"],
+                supporting_evidence=research_forecast["supporting_evidence"],
+                expected_relative_return=research_forecast["expected_relative_return"],
+                uncertainty_note=research_forecast["uncertainty_note"],
+            )
+        else:
+            conn.execute("UPDATE forecasts SET is_active = 0 WHERE company_id = ?", (company_id,))
 
     # Step 4: Compute diff if this is a rerun from a parent session (e.g. Market Shock Lab)
     diff_summary: dict[str, Any] = {}
@@ -346,8 +428,8 @@ async def execute_research_workflow(
             "forecast_id": forecast["forecast_id"] if forecast else None,
             "model_forecast_statuses": [
                 {
-                    "horizon_sessions": item["horizon_sessions"],
-                    "status": item["status"],
+                    "horizon_sessions": item.get("horizon_sessions"),
+                    "status": item.get("status", "unavailable"),
                     "reason": item.get("reason"),
                 }
                 for item in model_forecast_results

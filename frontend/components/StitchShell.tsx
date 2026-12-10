@@ -1,19 +1,26 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { createContext, useContext, useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { api, HealthData } from "@/lib/api";
 
+export type ExplanationMode = "simple" | "technical";
+export const ExplanationModeContext = createContext<ExplanationMode>("simple");
+
+export function useExplanationMode(): ExplanationMode {
+  return useContext(ExplanationModeContext);
+}
+
 const NAV_ITEMS = [
-  { href: "/", label: "Overview", icon: "dashboard" },
-  { href: "/markets", label: "Markets", icon: "candlestick_chart" },
-  { href: "/company-analysis", label: "Discover", icon: "manage_search" },
-  { href: "/ai-intelligence", label: "AI Research", icon: "hub" },
-  { href: "/news", label: "News", icon: "newspaper" },
-  { href: "/forecasts", label: "Forecasts", icon: "monitoring" },
-  { href: "/portfolio", label: "Portfolio", icon: "account_balance_wallet" },
-  { href: "/ai-intelligence#integrity", label: "Threat Monitor", icon: "shield" },
+  { href: "/", label: "Start Here", icon: "home" },
+  { href: "/company-analysis", label: "Company Guide", icon: "manage_search" },
+  { href: "/ai-intelligence", label: "AI Team & Proofs", icon: "hub" },
+  { href: "/forecasts", label: "Price Odds", icon: "monitoring" },
+  { href: "/portfolio", label: "Paper Practice", icon: "account_balance_wallet" },
+  { href: "/shock-lab", label: "Fake-News Test", icon: "science" },
+  { href: "/markets", label: "All Stocks", icon: "candlestick_chart" },
+  { href: "/news", label: "News Feed", icon: "newspaper" },
 ];
 
 export function StitchShell({
@@ -31,6 +38,27 @@ export function StitchShell({
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [health, setHealth] = useState<HealthData | null>(null);
+  const [explanationMode, setExplanationMode] = useState<ExplanationMode>("simple");
+
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem("sift_explanation_mode");
+      if (saved === "simple" || saved === "technical") {
+        setExplanationMode(saved);
+      }
+    } catch {
+      // Ignore storage access errors in constrained contexts
+    }
+  }, []);
+
+  const updateExplanationMode = (mode: ExplanationMode) => {
+    setExplanationMode(mode);
+    try {
+      window.localStorage.setItem("sift_explanation_mode", mode);
+    } catch {
+      // Ignore storage errors
+    }
+  };
 
   useEffect(() => {
     api.health().then(setHealth).catch(() => setHealth(null));
@@ -111,6 +139,29 @@ export function StitchShell({
 
           {/* Bottom User & System Status */}
           <div className="flex flex-col gap-3 pt-4 border-t border-divider">
+            <div className="rounded-widget bg-surface-charcoal border border-divider p-2 flex flex-col gap-1.5">
+              <span className="font-mono text-mono-sm text-text-secondary px-1">
+                EXPLANATION MODE
+              </span>
+              <div className="grid grid-cols-2 gap-1" role="group" aria-label="Explanation mode">
+                {(["simple", "technical"] as const).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    aria-pressed={explanationMode === mode}
+                    onClick={() => updateExplanationMode(mode)}
+                    className={
+                      explanationMode === mode
+                        ? "px-2.5 py-1.5 rounded-label bg-surface-raised text-on-surface-raised font-label text-label-sm capitalize"
+                        : "px-2.5 py-1.5 rounded-label text-text-secondary hover:text-pure-white font-label text-label-sm capitalize"
+                    }
+                  >
+                    {mode}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <div className="rounded-widget bg-surface-charcoal border border-divider p-3 flex items-center gap-3">
               <div className="w-9 h-9 rounded-full bg-surface-raised text-on-surface-raised flex items-center justify-center font-display text-title-sm font-bold shrink-0">
                 AV
@@ -163,7 +214,20 @@ export function StitchShell({
           </header>
 
           <main id="main-content" className="flex flex-col gap-4 md:gap-5">
-            {children}
+            <ExplanationModeContext.Provider value={explanationMode}>
+              {children}
+            </ExplanationModeContext.Provider>
+            <footer
+              aria-label="Research and Risk Disclosure"
+              className="mt-2 rounded-card bg-surface-secondary border border-divider px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-body-sm text-text-secondary"
+            >
+              <span>
+                Educational &amp; research desk only — not investment advice. Paper trading only; no brokerage links or guaranteed returns.
+              </span>
+              <span className="font-mono text-mono-sm text-pure-white">
+                PAPER DESK • RISK DISCLOSED
+              </span>
+            </footer>
           </main>
         </div>
       </div>

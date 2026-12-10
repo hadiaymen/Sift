@@ -60,3 +60,58 @@ def test_citation_resolution_and_unsupported_claim_rejection(client):
     assert verified[1]["citation"]["document_name"] == "UNAVAILABLE"
 
     assert verified[2]["verification_status"] == "contradicted"
+
+
+def test_output_guardrails_block_promised_returns_advice_and_deanonymisation():
+    from app.schemas.agents import JudgeAgentOutput
+    from app.security.guardrails import apply_judge_guardrails
+
+    raw = JudgeAgentOutput(
+        final_stance="outperform",
+        bull_case="Guaranteed returns ahead; you must buy immediately.",
+        bear_case="Real ticker is RELIANCE.",
+        rebuttals=["Execute a live trade via your brokerage."],
+        unresolved_uncertainties=[],
+        rejected_claims=[],
+        final_thesis="Risk-free profit expected.",
+        rationale="100% certain to rise.",
+    )
+    sanitized, hits = apply_judge_guardrails(raw)
+    assert "prohibited_guaranteed_return" in hits
+    assert "prohibited_investment_advice" in hits
+    assert "prohibited_deanonymisation" in hits
+    assert "guaranteed returns" not in sanitized.bull_case.lower()
+    assert "you must buy" not in sanitized.bull_case.lower()
+    assert "not investment advice" in sanitized.final_thesis.lower()
+    assert "real ticker is" not in sanitized.bear_case.lower()
+
+
+def test_portfolio_and_strict_dataset_only_guardrails(client, monkeypatch):
+    from app.core.config import get_settings
+
+    pf = client.get("/api/portfolio").json()
+    assert pf["guardrails"]["educational_only"] is True
+    assert pf["guardrails"]["paper_trading_only"] is True
+    assert pf["guardrails"]["live_brokerage_supported"] is False
+
+    monkeypatch.setenv("SIFT_STRICT_DATASET_ONLY", "true")
+    get_settings.cache_clear()
+    try:
+        sync_res = client.post("/api/market/instruments/any_id/sync")
+        assert sync_res.status_code == 403
+        assert "strict dataset-only" in sync_res.json()["detail"].lower()
+
+        news_res = client.post("/api/news/sync", json={"company_id": "COMP_ALPHA"})
+        assert news_res.status_code == 403
+        assert "strict dataset-only" in news_res.json()["detail"].lower()
+
+        yf_res = client.post("/api/market/yfinance/sync")
+        assert yf_res.status_code == 403
+    finally:
+        monkeypatch.delenv("SIFT_STRICT_DATASET_ONLY", raising=False)
+        get_settings.cache_clear()
+
+    # With strict_dataset_only=false and enable_dev_yfinance=false (test default), yfinance returns 403 disabled
+    yf_disabled = client.post("/api/market/yfinance/sync")
+    assert yf_disabled.status_code == 403
+    assert "disabled" in yf_disabled.json()["detail"].lower()

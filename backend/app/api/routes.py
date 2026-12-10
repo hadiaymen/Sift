@@ -55,9 +55,11 @@ from app.schemas.api import (
     ProviderStatusResponse,
     ResearchRunRequest,
     ShockFeedRequest,
+    YFinanceSyncRequest,
 )
 from app.security.admin_write import require_admin_write_access
 from app.security.audit import record_audit_event
+from app.security.guardrails import build_guardrail_metadata
 from app.security.validation import safe_resolve_within, validate_upload_file
 from app.services.market_data import (
     get_instrument_market_data,
@@ -75,6 +77,7 @@ from app.services.research_jobs import (
     get_research_job,
 )
 from app.services.shock_lab import rerun_analysis_after_shock, submit_shock_feed_item
+from app.services.yfinance_sync import sync_yfinance_nse
 
 router = APIRouter(prefix="/api")
 
@@ -367,6 +370,11 @@ def import_exchange_calendar(req: ExchangeCalendarImportRequest):
     dependencies=[Depends(require_admin_write_access)],
 )
 async def sync_indian_market_instrument(instrument_id: str):
+    if get_settings().strict_dataset_only:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="External market data sync is disabled in strict dataset-only mode.",
+        )
     try:
         return await sync_market_instrument(instrument_id)
     except ValueError as exc:
@@ -401,6 +409,11 @@ def get_financial_news(
 
 @router.post("/news/sync", dependencies=[Depends(require_admin_write_access)])
 async def sync_financial_news(req: NewsSyncRequest):
+    if get_settings().strict_dataset_only:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="External news sync is disabled in strict dataset-only mode.",
+        )
     try:
         return await sync_company_news(req.company_id)
     except ValueError as exc:
@@ -412,6 +425,31 @@ async def sync_financial_news(req: NewsSyncRequest):
             else status.HTTP_502_BAD_GATEWAY
         )
         raise HTTPException(status_code=response_status, detail=str(exc)) from exc
+
+
+@router.post("/market/yfinance/sync", dependencies=[Depends(require_admin_write_access)])
+def sync_indian_yfinance(req: YFinanceSyncRequest | None = None):
+    if get_settings().strict_dataset_only:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="External market data sync is disabled in strict dataset-only mode.",
+        )
+    payload = req or YFinanceSyncRequest()
+    try:
+        result = sync_yfinance_nse(
+            tickers=payload.tickers,
+            period=payload.period,
+            include_indices=payload.include_indices,
+        )
+    except ProviderError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    if not result["companies_synced"] and result["errors"]:
+        first_err = result["errors"][0].get("error", "Yahoo Finance sync failed.")
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Could not sync NSE stocks via yfinance: {first_err}",
+        )
+    return result
 
 
 @router.get("/providers/health")
@@ -679,10 +717,29 @@ def list_companies(search: str | None = Query(default=None, max_length=64)):
 
 @router.get("/companies/{company_id}")
 def get_company_detail(company_id: str):
+    normalized_id = company_id.strip().upper().removesuffix(".NS").removesuffix(".BO")
     with db_session() as conn:
-        comp = conn.execute("SELECT * FROM companies WHERE company_id = ?", (company_id,)).fetchone()
+        comp = conn.execute("SELECT * FROM companies WHERE company_id = ?", (normalized_id,)).fetchone()
+
+    if not comp:
+        settings = get_settings()
+        if (
+            settings.enable_dev_yfinance
+            and not settings.strict_dataset_only
+            and normalized_id.isascii()
+            and normalized_id.replace("-", "").replace("&", "").isalnum()
+        ):
+            try:
+                sync_yfinance_nse([f"{normalized_id}.NS"], period="1y", include_indices=False)
+            except Exception as exc:
+                logger.warning("On-demand yfinance lookup failed for %s: %s", normalized_id, type(exc).__name__)
+
+    with db_session() as conn:
+        comp = conn.execute("SELECT * FROM companies WHERE company_id = ?", (normalized_id,)).fetchone()
         if not comp:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Company not found.")
+
+        company_id = normalized_id
 
         prices = [
             dict(r)
@@ -784,12 +841,20 @@ def list_research_sessions(company_id: str | None = Query(default=None)):
     with db_session() as conn:
         if company_id:
             rows = conn.execute(
-                "SELECT * FROM research_sessions WHERE company_id = ? ORDER BY created_at DESC LIMIT 30",
+                """
+                SELECT * FROM research_sessions
+                WHERE company_id = ? AND status = 'completed'
+                ORDER BY created_at DESC LIMIT 30
+                """,
                 (company_id,),
             ).fetchall()
         else:
             rows = conn.execute(
-                "SELECT * FROM research_sessions ORDER BY created_at DESC LIMIT 30"
+                """
+                SELECT * FROM research_sessions
+                WHERE status = 'completed'
+                ORDER BY created_at DESC LIMIT 30
+                """
             ).fetchall()
     return {"sessions": [dict(r) for r in rows]}
 
@@ -807,7 +872,11 @@ def get_research_detail(research_id: str):
         ).fetchone()
     s_dict = dict(session)
     s_dict["diff_summary"] = json.loads(s_dict.pop("diff_summary_json", "{}") or "{}")
-    return {"session": s_dict, "forecast": dict(forecast) if forecast else None}
+    return {
+        "session": s_dict,
+        "forecast": dict(forecast) if forecast else None,
+        "guardrails": build_guardrail_metadata(get_settings().strict_dataset_only),
+    }
 
 
 @router.get("/research/{research_id}/agents")
@@ -925,7 +994,10 @@ def list_forecasts(company_id: str | None = Query(default=None)):
         d = dict(r)
         d["supporting_evidence"] = json.loads(d.pop("supporting_evidence_json", "[]"))
         items.append(d)
-    return {"forecasts": items}
+    return {
+        "forecasts": items,
+        "guardrails": build_guardrail_metadata(get_settings().strict_dataset_only),
+    }
 
 
 @router.post("/forecasts/resolve", dependencies=[Depends(require_admin_write_access)])
@@ -1046,8 +1118,7 @@ def submit_shock_feed(req: ShockFeedRequest):
     dependencies=[Depends(require_admin_write_access)],
 )
 async def rerun_shock_feed(feed_id: str):
-    with db_session() as conn:
-        try:
-            return await rerun_analysis_after_shock(conn, feed_id)
-        except ValueError as exc:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    try:
+        return await rerun_analysis_after_shock(None, feed_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc

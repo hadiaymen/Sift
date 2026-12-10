@@ -119,6 +119,7 @@ async def run_fundamental_agent(
 
     user_prompt = (
         f"Company Code: {company_id}\n"
+        "For each claim in 'claims', copy exact document_id and passage_id values verbatim from the header line of the passage.\n"
         "Indexed Filing Passages:\n\n" + "\n\n".join(blocks)
     )
     llm_out, res = await llm_client.generate_structured(
@@ -126,7 +127,7 @@ async def run_fundamental_agent(
         user_prompt,
         FundamentalAgentOutput,
         purpose="fundamental",
-        complex_task=True,
+        complex_task=False,
     )
     if llm_out is not None:
         return llm_out, True, None

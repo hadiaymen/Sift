@@ -31,7 +31,7 @@ def _deterministic_integrity_output(
             )
         if f["trust_status"] == "unverified" and any(
             kw in source_text.lower()
-            for kw in ("rumour", "alleged", "unconfirmed", "anonymous", "whisper", "fraud")
+            for kw in ("rumour", "rumor", "alleged", "unconfirmed", "anonymous", "whisper", "fraud", "fabricated", "hoax")
         ):
             threats.append(
                 ThreatFinding(

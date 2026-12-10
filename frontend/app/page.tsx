@@ -1,671 +1,361 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { ArrowRight, Newspaper, RefreshCw, Search, Wallet } from "lucide-react";
+import { ApiError, api, formatApiError, type CompanyDetail, type CompanySummary } from "@/lib/api";
+import { formatINR } from "@/lib/format";
 import {
-  Area,
-  AreaChart,
-  CartesianGrid,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
-import {
-  api,
-  CompanySummary,
-  DashboardData,
-  MarketOverviewData,
-  NewsArticle,
-} from "@/lib/api";
-import { formatINRCompact, formatISTTimeOnly } from "@/lib/format";
-import { StitchShell } from "@/components/StitchShell";
+  computePriceAndMove,
+  formatPctMove,
+  getDisplayCompanyName,
+} from "@/lib/companyData";
+import { PageFooter, TopBar } from "@/components/TopBar";
+import { RuntimeErrorPanel } from "@/components/RuntimeErrorPanel";
 
-const RANGES = ["1D", "1W", "1M", "1Y", "5Y"] as const;
+interface CompanyRowItem {
+  company_id: string;
+  name: string;
+  price: number | null;
+  pctMove: number | null;
+}
 
-export default function OverviewPage() {
+export default function HomePage() {
   const router = useRouter();
-  const [searchQuery, setSearchQuery] = useState("");
-  const [range, setRange] = useState<(typeof RANGES)[number]>("1M");
-  const [dashboard, setDashboard] = useState<DashboardData | null>(null);
-  const [market, setMarket] = useState<MarketOverviewData | null>(null);
+  const [query, setQuery] = useState("");
   const [companies, setCompanies] = useState<CompanySummary[]>([]);
-  const [news, setNews] = useState<NewsArticle[]>([]);
-  const [chartBars, setChartBars] = useState<Array<{ date: string; close: number }>>([]);
+  const [detailsMap, setDetailsMap] = useState<Record<string, CompanyDetail>>({});
   const [loading, setLoading] = useState(true);
+  const [syncing, setSyncing] = useState(false);
+  const [wakingMessage, setWakingMessage] = useState<string | null>(null);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [busyMsg, setBusyMsg] = useState<string | null>(null);
+  const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const attemptsRef = useRef(0);
 
-  const loadAll = useCallback(async () => {
+  const loadCompanies = useCallback(async (isRetry = false) => {
+    if (!isRetry) {
+      attemptsRef.current = 0;
+      setLoading(true);
+    }
+    setError(null);
     try {
-      setError(null);
-      const [dashRes, mktRes, compRes, newsRes] = await Promise.all([
-        api.dashboard(),
-        api.marketOverview().catch(() => null),
-        api.companies(),
-        api.news(undefined, true, 4).catch(() => ({ articles: [] })),
-      ]);
-      setDashboard(dashRes);
-      setMarket(mktRes);
-      setCompanies(compRes.companies);
-      setNews(newsRes.articles);
+      const res = await api.companies();
+      const list = res.companies || [];
+      setCompanies(list);
 
-      if (compRes.companies.length > 0) {
-        const detail = await api
-          .companyDetail(compRes.companies[0].company_id)
-          .catch(() => null);
-        if (detail && detail.market_records.length > 0) {
-          setChartBars(
-            detail.market_records.map((r) => ({
-              date: r.trade_date,
-              close: r.close_price,
-            }))
-          );
-        }
+      if (list.length === 0 && attemptsRef.current < 6) {
+        attemptsRef.current += 1;
+        setWakingMessage("Loading Indian companies from Yahoo Finance...");
+        setLoading(false);
+        retryTimerRef.current = setTimeout(() => {
+          loadCompanies(true);
+        }, 3000);
+        return;
       }
+
+      setWakingMessage(null);
+      const details = await Promise.allSettled(
+        list.slice(0, 12).map((c) => api.companyDetail(c.company_id))
+      );
+      const nextMap: Record<string, CompanyDetail> = {};
+      details.forEach((result, idx) => {
+        if (result.status === "fulfilled") {
+          nextMap[list[idx].company_id] = result.value;
+        }
+      });
+      setDetailsMap(nextMap);
+      setLoading(false);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to load overview telemetry.");
-    } finally {
+      const transient =
+        (e instanceof ApiError && (e.status === 0 || e.status >= 502)) ||
+        !(e instanceof ApiError);
+      if (transient && attemptsRef.current < 6) {
+        attemptsRef.current += 1;
+        setWakingMessage("Waking up the server (first load takes ~30 seconds)...");
+        retryTimerRef.current = setTimeout(() => {
+          loadCompanies(true);
+        }, 3500);
+        return;
+      }
+      setWakingMessage(null);
+      setError(formatApiError(e, "Could not connect to the SIFT server."));
       setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    loadAll();
-  }, [loadAll]);
+    loadCompanies(false);
+    return () => {
+      if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
+    };
+  }, [loadCompanies]);
 
-  const handleLoadFixtures = async () => {
-    try {
-      setBusyMsg("Loading synthetic test fixtures...");
-      setError(null);
-      await api.loadFixtures();
-      await loadAll();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to load fixtures.");
-    } finally {
-      setBusyMsg(null);
-    }
-  };
+  const rows: CompanyRowItem[] = useMemo(() => {
+    return companies.map((c) => {
+      const detail = detailsMap[c.company_id];
+      const instrumentName = detail?.market_instruments?.[0]?.company_name;
+      const { price, pctMove } = computePriceAndMove(detail);
+      return {
+        company_id: c.company_id,
+        name: getDisplayCompanyName(c.company_id, instrumentName),
+        price,
+        pctMove,
+      };
+    });
+  }, [companies, detailsMap]);
 
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      setBusyMsg(`Uploading ${file.name}...`);
-      setError(null);
-      await api.uploadDataset(file);
-      await loadAll();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Dataset upload failed.");
-    } finally {
-      setBusyMsg(null);
-      e.target.value = "";
-    }
-  };
+  const filteredRows = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return rows;
+    return rows.filter(
+      (r) => r.name.toLowerCase().includes(q) || r.company_id.toLowerCase().includes(q)
+    );
+  }, [rows, query]);
 
-  const handleSearchSubmit = (e: React.FormEvent) => {
+  const primaryCompanyId = companies[0]?.company_id || "RELIANCE";
+
+  const handleHeroSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const q = searchQuery.trim();
-    router.push(q ? `/markets?search=${encodeURIComponent(q)}` : "/markets");
+    if (filteredRows.length > 0) {
+      router.push(`/company/${encodeURIComponent(filteredRows[0].company_id)}`);
+      return;
+    }
+    const clean = query.trim().toUpperCase().replace(/\.(NS|BO)$/i, "");
+    if (clean) {
+      router.push(`/company/${encodeURIComponent(clean)}`);
+    }
   };
 
-  const nseSession = market?.market_sessions?.find((s) => s.exchange === "NSE");
-  const sessionLabel = nseSession
-    ? nseSession.is_open
-      ? "NSE OPEN"
-      : "NSE CLOSED"
-    : "NSE / BSE";
-
-  const indexCards = [
-    {
-      name: "NIFTY 50",
-      sub: "NSE BENCHMARK",
-      data: market?.indices?.find((i) => i.index_code.includes("NIFTY 50") || i.index_code === "NIFTY50"),
-      path: "M2 28 L16 24 L28 26 L42 16 L56 18 L68 9 L78 6",
-    },
-    {
-      name: "SENSEX",
-      sub: "BSE 30 INDEX",
-      data: market?.indices?.find((i) => i.index_code.includes("SENSEX")),
-      path: "M2 26 L18 27 L30 20 L45 21 L58 13 L70 11 L78 7",
-    },
-    {
-      name: "BANK NIFTY",
-      sub: "NSE BANKING",
-      data: market?.indices?.find((i) => i.index_code.includes("BANK")),
-      path: "M2 12 L18 10 L32 16 L46 15 L60 22 L70 21 L78 26",
-    },
-  ];
-
-  const latestReport = dashboard?.latest_reports?.[0] ?? null;
-
-  const displayedChartBars = React.useMemo(() => {
-    if (chartBars.length === 0) return [];
-    const sliceCount =
-      range === "1D" ? 2 : range === "1W" ? 5 : range === "1M" ? 22 : range === "1Y" ? 252 : chartBars.length;
-    return chartBars.slice(-sliceCount);
-  }, [chartBars, range]);
+  const handleSyncStocks = async () => {
+    setSyncing(true);
+    setStatusMessage(null);
+    setError(null);
+    try {
+      const res = await api.syncYfinance();
+      const count = res.companies_synced?.length ?? 0;
+      setStatusMessage(`Updated live Indian prices for ${count} companies.`);
+      await loadCompanies();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not load Indian stock prices.");
+    } finally {
+      setSyncing(false);
+    }
+  };
 
   return (
-    <StitchShell
-      title="Overview"
-      subtitle={`INDIA MARKET DESK • ${formatISTTimeOnly(new Date().toISOString())}`}
-      headerRight={
-        <>
-          <form onSubmit={handleSearchSubmit} className="relative flex-1 sm:w-72 md:w-80">
-            <span className="sr-only">Search Indian stocks or AI research</span>
-            <span
-              className="material-symbols-outlined text-[18px] text-text-secondary absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
-              aria-hidden="true"
-            >
-              search
-            </span>
-            <input
-              type="search"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search NSE/BSE or company code..."
-              className="w-full pl-10 pr-4 py-2 rounded-full bg-surface-dark text-pure-white placeholder:text-text-secondary border border-divider font-body text-body-sm focus:border-pure-white focus:ring-0"
-            />
-          </form>
+    <div className="min-h-screen bg-surface text-pure-white">
+      <TopBar searchValue={query} onSearchChange={setQuery} />
 
-          <span className="hidden md:inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-surface-charcoal border border-divider font-mono text-mono-sm text-pure-white">
-            <span className="w-2 h-2 rounded-full bg-pure-white" />
-            {sessionLabel}
-          </span>
-
-          <Link
-            href="/ai-intelligence#integrity"
-            aria-label="Threat notifications"
-            className="inline-flex items-center justify-center w-10 h-10 rounded-full bg-surface-charcoal text-on-surface-charcoal border border-divider hover:bg-surface-mid transition-colors"
+      <main className="mx-auto max-w-[1100px] px-4 pt-10 pb-12 sm:px-6 sm:pt-14">
+        <div className="grid grid-cols-1 gap-10 lg:grid-cols-[minmax(0,1fr)_300px] lg:items-start">
+          <div className="min-w-0">
+            <section aria-labelledby="home-heading" className="space-y-4">
+          <h1
+            id="home-heading"
+            className="font-headline text-3xl font-bold tracking-tight text-pure-white sm:text-4xl"
           >
-            <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
-              notifications
-            </span>
-          </Link>
+            Which company do you want to understand?
+          </h1>
+          <p className="text-base text-text-secondary">
+            Pick an Indian stock to read a plain-English 7-step check — no jargon, no guesswork.
+          </p>
 
-          <Link
-            href="/portfolio"
-            aria-label="Portfolio Profile"
-            className="w-10 h-10 rounded-full bg-surface-raised text-on-surface-raised flex items-center justify-center font-display text-title-sm font-bold border border-pure-white/30"
-          >
-            AV
-          </Link>
-        </>
-      }
-    >
-      {error && (
-        <div
-          role="alert"
-          className="rounded-card bg-surface-charcoal border border-border px-5 py-3 flex items-center justify-between gap-4 text-body-sm text-pure-white"
-        >
-          <span>{error}</span>
-          <button
-            type="button"
-            onClick={loadAll}
-            className="px-3 py-1 rounded-button bg-primary text-on-primary font-label text-label-sm"
-          >
-            Retry
-          </button>
-        </div>
-      )}
-
-      {busyMsg && (
-        <div className="rounded-card bg-surface-charcoal border border-divider px-5 py-3 font-mono text-mono-sm text-pure-white">
-          {busyMsg}
-        </div>
-      )}
-
-      {/* Dataset Empty / Upload Action Strip */}
-      {!loading && dashboard && dashboard.total_companies === 0 && (
-        <section
-          aria-label="Dataset Setup"
-          className="rounded-container bg-surface-charcoal border border-divider p-5 flex flex-wrap items-center justify-between gap-4"
-        >
-          <div>
-            <h2 className="font-headline text-title-md text-pure-white">
-              No market dataset loaded
-            </h2>
-            <p className="font-body text-body-sm text-text-secondary mt-1">
-              Upload an anonymised dataset (CSV, JSON, TXT, PDF) or load clearly labelled synthetic test fixtures.
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-3">
-            <label className="cursor-pointer inline-flex items-center gap-2 px-4 py-2 rounded-button bg-primary text-on-primary font-label text-label-lg hover:bg-pure-white">
-              <span>Upload Dataset</span>
-              <input
-                type="file"
-                accept=".csv,.json,.txt,.md,.pdf"
-                onChange={handleFileUpload}
-                className="sr-only"
-              />
+          <form onSubmit={handleHeroSubmit} className="pt-2">
+            <label htmlFor="home-company-search" className="sr-only">
+              Which company do you want to understand?
             </label>
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <div className="relative flex-1">
+                <Search
+                  aria-hidden="true"
+                  className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-text-secondary"
+                />
+                <input
+                  id="home-company-search"
+                  type="search"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Type a company name or symbol (e.g. Reliance, TCS, HDFC Bank)..."
+                  className="w-full rounded-2xl border border-divider bg-surface-dark py-4 pl-12 pr-4 text-base text-pure-white placeholder:text-text-secondary focus:border-pure-white focus:outline-none"
+                />
+              </div>
+              <button
+                type="submit"
+                className="inline-flex items-center justify-center gap-2 rounded-2xl bg-surface-highlight px-6 py-4 text-sm font-semibold text-on-surface-highlight hover:opacity-95 transition-opacity"
+              >
+                Read research
+                <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+          </form>
+        </section>
+
+        {wakingMessage && (
+          <div
+            role="status"
+            className="mt-6 rounded-2xl border border-divider bg-surface-dark px-4 py-3 text-sm text-text-secondary"
+          >
+            {wakingMessage}
+          </div>
+        )}
+
+        {error && (
+          <div className="mt-6">
+            <RuntimeErrorPanel message={error} />
+          </div>
+        )}
+
+        {statusMessage && (
+          <div
+            role="status"
+            className="mt-6 rounded-2xl border border-[#4ADE80]/40 bg-[#4ADE80]/10 px-4 py-3 text-sm text-[#86EFAC]"
+          >
+            {statusMessage}
+          </div>
+        )}
+
+        <section aria-labelledby="popular-companies-heading" className="mt-10">
+          <div className="mb-3 flex items-center justify-between">
+            <h2
+              id="popular-companies-heading"
+              className="text-sm font-semibold uppercase tracking-wider text-text-secondary"
+            >
+              Popular companies
+            </h2>
             <button
               type="button"
-              onClick={handleLoadFixtures}
-              disabled={Boolean(busyMsg)}
-              className="px-4 py-2 rounded-button bg-surface-dark text-pure-white border border-divider font-label text-label-lg hover:bg-surface-mid disabled:opacity-50"
+              onClick={handleSyncStocks}
+              disabled={syncing}
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-text-secondary hover:text-pure-white disabled:opacity-50"
             >
-              Load Synthetic Fixtures
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`}
+                aria-hidden="true"
+              />
+              {syncing ? "Updating prices..." : "Refresh prices"}
             </button>
           </div>
-        </section>
-      )}
 
-      {/* TOP ROW: 3 Raised Silver Index Cards */}
-      <section
-        aria-label="Key Indian Market Indices"
-        className="grid grid-cols-1 md:grid-cols-3 gap-4 md:gap-5 items-stretch"
-      >
-        {indexCards.map((idx) => (
-          <article
-            key={idx.name}
-            className="rounded-card bg-surface-raised text-on-surface-raised p-5 border border-pure-white/30 shadow-lg flex flex-col justify-between gap-4 relative"
-          >
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <h2 className="font-title text-title-md text-on-surface-raised">
-                  {idx.name}
-                </h2>
-                <p className="font-mono text-mono-sm text-text-muted-light">
-                  {idx.sub}
-                </p>
-              </div>
-              <svg className="w-20 h-9" viewBox="0 0 80 36" fill="none" aria-hidden="true">
-                <path
-                  d={idx.path}
-                  stroke="#171717"
-                  strokeWidth="2.2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
+          {loading ? (
+            <div className="space-y-2">
+              {[0, 1, 2, 3, 4].map((idx) => (
+                <div
+                  key={idx}
+                  className="h-16 animate-pulse rounded-2xl border border-divider bg-surface-dark/70"
                 />
-              </svg>
-            </div>
-            <div className="flex items-end justify-between gap-3 pt-2">
-              <div>
-                <p className="font-display text-headline-lg text-on-surface-raised tabular-nums">
-                  {idx.data ? idx.data.close_value.toLocaleString("en-IN") : "Unavailable"}
-                </p>
-                <p className="font-mono text-mono-sm text-text-muted-light tabular-nums">
-                  {idx.data ? `${idx.data.trade_date} • ${idx.data.provider_name}` : "No index bar synced"}
-                </p>
-              </div>
-              <div className="px-3.5 py-2 rounded-widget bg-surface text-pure-white font-mono text-mono-md tabular-nums shadow-inner">
-                {idx.data ? idx.data.feed_type.toUpperCase() : "—"}
-              </div>
-            </div>
-          </article>
-        ))}
-      </section>
-
-      {/* MIDDLE ASYMMETRIC SPLIT: Market Overview (8 cols) + AI Market Intelligence (4 cols) */}
-      <section
-        aria-label="Market Overview and AI Intelligence"
-        className="grid grid-cols-1 xl:grid-cols-12 gap-4 md:gap-5 items-stretch"
-      >
-        {/* MAIN LARGE PANEL: Market Overview */}
-        <article className="xl:col-span-8 rounded-container bg-surface-raised text-on-surface-raised p-5 md:p-6 border border-pure-white/30 shadow-lg flex flex-col justify-between gap-5">
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div>
-              <div className="flex items-center gap-3 flex-wrap">
-                <h2 className="font-headline text-headline-md text-on-surface-raised">
-                  Market Overview
-                </h2>
-                <span className="px-2.5 py-1 rounded-label bg-surface text-pure-white font-mono text-mono-sm">
-                  {dashboard?.total_companies
-                    ? `${dashboard.total_companies} ENTITIES ACTIVE`
-                    : "AWAITING DATA"}
-                </span>
-              </div>
-              <p className="font-mono text-mono-sm text-text-muted-light mt-1">
-                {companies[0]
-                  ? `${companies[0].code} Trajectory • ${companies[0].sector}`
-                  : "Upload dataset or load fixtures to render price trajectory"}
-              </p>
-            </div>
-
-            <div
-              className="inline-flex items-center gap-1 p-1 rounded-button bg-surface text-pure-white"
-              role="tablist"
-              aria-label="Chart time range"
-            >
-              {RANGES.map((r) => (
-                <button
-                  key={r}
-                  type="button"
-                  role="tab"
-                  aria-selected={range === r}
-                  onClick={() => setRange(r)}
-                  className={
-                    range === r
-                      ? "px-3 py-1.5 rounded-label bg-surface-highlight text-on-surface-highlight font-mono text-mono-sm font-medium"
-                      : "px-3 py-1.5 rounded-label font-mono text-mono-sm text-text-secondary hover:text-pure-white"
-                  }
-                >
-                  {r}
-                </button>
               ))}
             </div>
-          </div>
-
-          {/* Monochrome Analytical Chart Area */}
-          <div className="w-full rounded-card bg-surface-highlight/60 border border-surface/15 p-4">
-            {displayedChartBars.length > 0 ? (
-              <div className="w-full h-56 md:h-64" aria-label="Market price trajectory chart">
-                <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart data={displayedChartBars}>
-                    <defs>
-                      <linearGradient id="monoArea" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor="#171717" stopOpacity={0.22} />
-                        <stop offset="100%" stopColor="#171717" stopOpacity={0.02} />
-                      </linearGradient>
-                    </defs>
-                    <CartesianGrid stroke="#454545" strokeOpacity={0.25} strokeDasharray="4 4" />
-                    <XAxis dataKey="date" stroke="#454545" fontSize={11} />
-                    <YAxis stroke="#454545" fontSize={11} domain={["auto", "auto"]} />
-                    <Tooltip
-                      contentStyle={{
-                        backgroundColor: "#171717",
-                        borderColor: "#454545",
-                        color: "#F5F5F5",
-                        borderRadius: "10px",
-                        fontSize: "12px",
-                      }}
-                    />
-                    <Area
-                      type="monotone"
-                      dataKey="close"
-                      stroke="#171717"
-                      strokeWidth={2.5}
-                      fill="url(#monoArea)"
-                    />
-                  </AreaChart>
-                </ResponsiveContainer>
-              </div>
-            ) : (
-              <div className="h-56 md:h-64 flex flex-col items-center justify-center text-center">
-                <p className="font-title text-title-sm text-on-surface-raised">
-                  No price series available
-                </p>
-                <p className="font-body text-body-sm text-text-muted-light mt-1">
-                  Load synthetic fixtures or upload market CSV data to inspect historical curves.
-                </p>
-              </div>
-            )}
-          </div>
-
-          {/* Notched Bottom Inset Row */}
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-stretch">
-            <div className="md:col-span-9 rounded-card bg-surface text-on-surface p-4 md:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="flex flex-col gap-1">
-                <span className="font-mono text-mono-sm text-text-secondary">
-                  PAPER PORTFOLIO SNAPSHOT (INR)
-                </span>
-                <p className="font-title text-title-sm text-pure-white tabular-nums">
-                  {dashboard
-                    ? `${formatINRCompact(dashboard.portfolio_value)} • Drawdown ${(dashboard.portfolio_drawdown_pct * 100).toFixed(2)}%`
-                    : "Loading portfolio..."}
-                </p>
-                <p className="font-body text-body-sm text-text-secondary">
-                  {dashboard
-                    ? `${dashboard.completed_analyses} completed analyses • ${dashboard.active_forecasts} active forecasts`
-                    : "Connecting to backend..."}
-                </p>
-              </div>
-              <Link
-                href="/markets"
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-button bg-surface-charcoal text-pure-white border border-divider hover:bg-surface-mid font-label text-label-lg shrink-0 self-start sm:self-center"
-              >
-                <span>View Markets</span>
-                <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                  arrow_forward
-                </span>
-              </Link>
-            </div>
-
-            <div className="md:col-span-3 rounded-card bg-surface-highlight text-on-surface-highlight p-4 border border-surface/15 flex flex-col justify-center gap-1">
-              <span className="font-mono text-mono-sm text-text-muted-light">
-                AVG CONFIDENCE
-              </span>
-              <span className="font-display text-headline-md text-on-surface-highlight tabular-nums">
-                {dashboard?.average_forecast_confidence !== null &&
-                dashboard?.average_forecast_confidence !== undefined
-                  ? `${(dashboard.average_forecast_confidence * 100).toFixed(0)}%`
-                  : "—"}
-              </span>
-              <span className="font-mono text-mono-sm text-text-muted-light">
-                {dashboard?.llm_status.configured ? "LLM Active" : "Deterministic"}
-              </span>
-            </div>
-          </div>
-        </article>
-
-        {/* RIGHT PANEL: AI Market Intelligence with Fanned Layered Cards */}
-        <article className="xl:col-span-4 rounded-container bg-surface-charcoal text-on-surface-charcoal p-5 md:p-6 border border-divider flex flex-col justify-between gap-5 overflow-hidden">
-          <div className="flex flex-col gap-4">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h2 className="font-headline text-headline-md text-pure-white">
-                  AI Market Intelligence
-                </h2>
-                <p className="font-mono text-mono-sm text-text-secondary mt-1">
-                  5 AGENTS • {dashboard?.llm_status.configured ? "LLM READY" : "DETERMINISTIC"}
-                </p>
-              </div>
-              <div className="w-10 h-10 rounded-full bg-surface-raised text-on-surface-raised flex items-center justify-center shrink-0">
-                <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
-                  neurology
-                </span>
-              </div>
-            </div>
-
-            <div className="rounded-card bg-surface-dark border border-divider p-4 flex flex-col gap-2">
-              <span className="font-label text-label-sm text-text-secondary uppercase">
-                Latest Judge Synthesis
-              </span>
-              <p className="font-title text-title-md text-pure-white">
-                {latestReport ? latestReport.company_id : "Awaiting Research Run"}
-              </p>
-              <p className="font-body text-body-sm text-text-secondary line-clamp-3">
-                {latestReport
-                  ? latestReport.summary
-                  : "Run the 5-agent desk from AI Research or Discover to synthesize verified filings, market bars, and threat checks."}
-              </p>
-            </div>
-
-            <ul className="flex flex-col gap-2 font-body text-body-sm text-on-surface-charcoal">
-              <li className="flex items-center justify-between py-1.5 border-b border-divider">
-                <span className="text-text-secondary">Completed Analyses</span>
-                <span className="font-mono text-mono-sm text-pure-white tabular-nums">
-                  {dashboard?.completed_analyses ?? 0}
-                </span>
-              </li>
-              <li className="flex items-center justify-between py-1.5 border-b border-divider">
-                <span className="text-text-secondary">Active Forecasts</span>
-                <span className="font-mono text-mono-sm text-pure-white tabular-nums">
-                  {dashboard?.active_forecasts ?? 0}
-                </span>
-              </li>
-              <li className="flex items-center justify-between py-1.5">
-                <span className="text-text-secondary">Integrity Threats</span>
-                <span className="font-mono text-mono-sm text-pure-white tabular-nums">
-                  {dashboard?.recent_threats?.length ?? 0} Alert(s)
-                </span>
-              </li>
+          ) : filteredRows.length > 0 ? (
+            <ul className="divide-y divide-divider overflow-hidden rounded-3xl border border-divider bg-surface-dark">
+              {filteredRows.map((row) => {
+                const isUp = (row.pctMove ?? 0) >= 0;
+                return (
+                  <li key={row.company_id}>
+                    <Link
+                      href={`/company/${encodeURIComponent(row.company_id)}`}
+                      className="flex items-center justify-between gap-4 px-5 py-4 hover:bg-surface-charcoal/80 transition-colors"
+                    >
+                      <span className="font-medium text-pure-white">{row.name}</span>
+                      <span className="flex shrink-0 items-center gap-4 tabular-nums">
+                        <span className="font-semibold text-pure-white">
+                          {row.price !== null ? formatINR(row.price) : "—"}
+                        </span>
+                        <span
+                          className={`min-w-[68px] text-right text-sm font-medium ${
+                            row.pctMove === null
+                              ? "text-text-secondary"
+                              : isUp
+                                ? "text-[#4ADE80]"
+                                : "text-[#F87171]"
+                          }`}
+                        >
+                          {row.pctMove !== null ? formatPctMove(row.pctMove) : "—"}
+                        </span>
+                      </span>
+                    </Link>
+                  </li>
+                );
+              })}
             </ul>
+          ) : companies.length === 0 ? (
+            <div className="rounded-3xl border border-divider bg-surface-dark p-6 text-center">
+              <p className="text-sm text-text-secondary">No Indian companies are loaded yet.</p>
+              <button
+                type="button"
+                onClick={handleSyncStocks}
+                disabled={syncing}
+                className="mt-4 inline-flex items-center gap-2 rounded-xl bg-surface-highlight px-4 py-2.5 text-sm font-semibold text-on-surface-highlight"
+              >
+                {syncing ? "Loading companies..." : "Load Indian stocks"}
+              </button>
+            </div>
+          ) : (
+            <div className="rounded-3xl border border-divider bg-surface-dark p-6 text-sm text-text-secondary">
+              No matching companies in the loaded list. Press <strong className="text-pure-white">Read research</strong> to look up{" "}
+              <span className="font-mono text-pure-white">{query.trim().toUpperCase()}</span>.
+            </div>
+          )}
+        </section>
+
           </div>
 
-          {/* Fanned Layered Grayscale Cards Visual + Open Research CTA */}
-          <div className="flex flex-col gap-4 pt-2">
-            <div className="relative h-28 flex items-end justify-end pr-2" aria-hidden="true">
-              <div className="w-40 h-24 rounded-widget bg-surface-mid border border-pure-white/10 absolute right-12 bottom-0 -rotate-12" />
-              <div className="w-40 h-24 rounded-widget bg-silver-grey border border-pure-white/20 absolute right-6 bottom-0 -rotate-6" />
-              <div className="w-44 h-24 rounded-widget bg-surface-highlight text-on-surface-highlight border border-pure-white/40 p-3 relative z-10 flex flex-col justify-between shadow-lg">
-                <span className="font-mono text-mono-sm text-text-muted-light">JUDGE AGENT</span>
-                <span className="font-title text-title-sm text-on-surface-highlight">
-                  {latestReport?.confidence !== null && latestReport?.confidence !== undefined
-                    ? `Confidence: ${(latestReport.confidence * 100).toFixed(0)}%`
-                    : "Ready to Run"}
-                </span>
+          <aside
+            aria-labelledby="quick-tools-heading"
+            className="grid gap-4 sm:grid-cols-2 lg:sticky lg:top-20 lg:grid-cols-1"
+          >
+            <h2 id="quick-tools-heading" className="sr-only">
+              Tools
+            </h2>
+            <Link
+              href={`/company/${encodeURIComponent(primaryCompanyId)}#step-6`}
+              className="group flex flex-col justify-between rounded-2xl border border-divider/70 bg-surface-dark/50 p-5 hover:border-divider hover:bg-surface-dark transition-colors"
+            >
+              <div>
+                <Newspaper className="h-5 w-5 text-text-secondary group-hover:text-pure-white" aria-hidden="true" />
+                <h3 className="mt-3 font-headline text-base font-semibold text-pure-white">
+                  Check if a news story is real
+                </h3>
+                <p className="mt-1.5 text-xs leading-5 text-text-secondary">
+                  Paste any headline or WhatsApp forward to test whether it looks trustworthy or misleading.
+                </p>
               </div>
-            </div>
+              <span className="mt-4 inline-flex items-center gap-1.5 text-xs font-medium text-text-secondary group-hover:text-pure-white">
+                Open Fake-News Test
+                <ArrowRight
+                  className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5"
+                  aria-hidden="true"
+                />
+              </span>
+            </Link>
 
             <Link
-              href="/ai-intelligence"
-              className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-button bg-primary text-on-primary font-label text-label-lg hover:bg-pure-white transition-colors"
+              href="/practice"
+              className="group flex flex-col justify-between rounded-2xl border border-divider/70 bg-surface-dark/50 p-5 hover:border-divider hover:bg-surface-dark transition-colors"
             >
-              <span>Open Research Workspace</span>
-              <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                arrow_forward
+              <div>
+                <Wallet className="h-5 w-5 text-text-secondary group-hover:text-pure-white" aria-hidden="true" />
+                <h3 className="mt-3 font-headline text-base font-semibold text-pure-white">
+                  Practise with fake money
+                </h3>
+                <p className="mt-1.5 text-xs leading-5 text-text-secondary">
+                  Try buying and selling stocks with virtual rupees and see the most you could lose safely.
+                </p>
+              </div>
+              <span className="mt-4 inline-flex items-center gap-1.5 text-xs font-medium text-text-secondary group-hover:text-pure-white">
+                Open My practice
+                <ArrowRight
+                  className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5"
+                  aria-hidden="true"
+                />
               </span>
             </Link>
-          </div>
-        </article>
-      </section>
+          </aside>
+        </div>
+      </main>
 
-      {/* BOTTOM MODULES: Recent News, Active Companies, Threat Alerts, Recently Researched */}
-      <section
-        aria-label="Market Movers and Research"
-        className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 md:gap-5 items-stretch"
-      >
-        {/* Recent Market News */}
-        <article className="rounded-card bg-surface-charcoal border border-divider p-5 flex flex-col justify-between gap-4">
-          <div className="flex items-center justify-between">
-            <h2 className="font-title text-title-sm text-pure-white">Recent Market News</h2>
-            <Link href="/news" className="font-mono text-mono-sm text-text-secondary hover:text-pure-white">
-              ALL →
-            </Link>
-          </div>
-          <div className="flex flex-col divide-y divide-divider">
-            {news.length > 0 ? (
-              news.slice(0, 2).map((n) => (
-                <Link
-                  key={n.article_id}
-                  href="/news"
-                  className="py-2.5 flex flex-col gap-1 hover:opacity-80"
-                >
-                  <span className="font-body text-body-sm text-pure-white line-clamp-2">
-                    {n.headline}
-                  </span>
-                  <span className="font-mono text-mono-sm text-text-secondary">
-                    {n.publisher || n.provider_name} • {n.sentiment_label.toUpperCase()}
-                  </span>
-                </Link>
-              ))
-            ) : dashboard?.recent_signals?.length ? (
-              dashboard.recent_signals.slice(0, 2).map((s) => (
-                <Link
-                  key={s.feed_id}
-                  href="/news"
-                  className="py-2.5 flex flex-col gap-1 hover:opacity-80"
-                >
-                  <span className="font-body text-body-sm text-pure-white line-clamp-2">
-                    {s.headline}
-                  </span>
-                  <span className="font-mono text-mono-sm text-text-secondary">
-                    {s.source_identifier} • {s.trust_status.toUpperCase()}
-                  </span>
-                </Link>
-              ))
-            ) : (
-              <p className="py-2 text-body-sm text-text-secondary">No market news synced yet.</p>
-            )}
-          </div>
-        </article>
-
-        {/* Dataset Entities / Movers */}
-        <article className="rounded-card bg-surface-charcoal border border-divider p-5 flex flex-col justify-between gap-4">
-          <div className="flex items-center justify-between">
-            <h2 className="font-title text-title-sm text-pure-white">Tracked Equities</h2>
-            <span className="font-mono text-mono-sm text-text-secondary">NSE / BSE</span>
-          </div>
-          <div className="flex flex-col divide-y divide-divider">
-            {companies.length > 0 ? (
-              companies.slice(0, 2).map((c) => (
-                <Link
-                  key={c.company_id}
-                  href={`/company-analysis?company_id=${encodeURIComponent(c.company_id)}`}
-                  className="py-2.5 flex items-center justify-between hover:opacity-80"
-                >
-                  <div>
-                    <p className="font-mono text-mono-md text-pure-white">{c.code}</p>
-                    <p className="font-body text-body-sm text-text-secondary">{c.sector}</p>
-                  </div>
-                  <span className="font-mono text-mono-sm text-pure-white tabular-nums">
-                    {c.price_count} bars
-                  </span>
-                </Link>
-              ))
-            ) : (
-              <p className="py-2 text-body-sm text-text-secondary">No equities loaded.</p>
-            )}
-          </div>
-        </article>
-
-        {/* Threat Alerts */}
-        <article className="rounded-card bg-surface-charcoal border border-divider p-5 flex flex-col justify-between gap-4">
-          <div className="flex items-center justify-between">
-            <h2 className="font-title text-title-sm text-pure-white">Integrity Alerts</h2>
-            <Link href="/ai-intelligence#integrity" className="font-mono text-mono-sm text-text-secondary hover:text-pure-white">
-              ALL →
-            </Link>
-          </div>
-          <div className="flex flex-col divide-y divide-divider">
-            {dashboard?.recent_threats?.length ? (
-              dashboard.recent_threats.slice(0, 2).map((t) => (
-                <Link
-                  key={t.threat_id}
-                  href="/ai-intelligence#integrity"
-                  className="py-2.5 flex items-center justify-between gap-2 hover:opacity-80"
-                >
-                  <div className="min-w-0">
-                    <p className="font-body text-body-sm text-pure-white truncate">{t.title}</p>
-                    <p className="font-mono text-mono-sm text-text-secondary">
-                      {t.company_id || "MARKET"}
-                    </p>
-                  </div>
-                  <span className="font-mono text-mono-sm text-pure-white shrink-0">
-                    {t.severity.toUpperCase()}
-                  </span>
-                </Link>
-              ))
-            ) : (
-              <p className="py-2 text-body-sm text-text-secondary">No active integrity alerts.</p>
-            )}
-          </div>
-        </article>
-
-        {/* Recently Researched Companies (Raised Silver Card) */}
-        <article className="rounded-card bg-surface-raised text-on-surface-raised border border-pure-white/30 p-5 flex flex-col justify-between gap-4">
-          <div className="flex items-center justify-between">
-            <h2 className="font-title text-title-sm text-on-surface-raised">
-              Recently Researched
-            </h2>
-            <span className="font-mono text-mono-sm text-text-muted-light">AI READY</span>
-          </div>
-          <div className="flex flex-col gap-2.5">
-            {companies.length > 0 ? (
-              companies.slice(0, 2).map((c) => (
-                <Link
-                  key={c.company_id}
-                  href={`/company-analysis?company_id=${encodeURIComponent(c.company_id)}`}
-                  className="p-3 rounded-widget bg-surface text-pure-white flex items-center justify-between hover:bg-surface-charcoal transition-colors"
-                >
-                  <span className="font-mono text-mono-md">{c.code}</span>
-                  <span className="font-mono text-mono-sm text-text-secondary">
-                    {c.last_researched_at ? "ANALYSED" : "INSPECT →"}
-                  </span>
-                </Link>
-              ))
-            ) : (
-              <p className="font-body text-body-sm text-text-muted-light">
-                Load dataset to research companies.
-              </p>
-            )}
-          </div>
-        </article>
-      </section>
-    </StitchShell>
+      <PageFooter />
+    </div>
   );
 }

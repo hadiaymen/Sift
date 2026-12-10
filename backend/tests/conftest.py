@@ -20,6 +20,8 @@ def client(tmp_path: Path, monkeypatch):
     db_file = tmp_path / "test_sift.db"
     monkeypatch.setenv("SIFT_DATABASE_URL", f"sqlite:///{db_file.as_posix()}")
     monkeypatch.setenv("SIFT_LLM_PROVIDER", "none")
+    monkeypatch.setenv("SIFT_STRICT_DATASET_ONLY", "false")
+    monkeypatch.setenv("SIFT_ENABLE_DEV_YFINANCE", "false")
     get_settings.cache_clear()
     init_db(db_file)
     app = create_app()

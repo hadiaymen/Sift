@@ -10,6 +10,7 @@ import numpy as np
 
 from app.core.config import get_settings
 from app.security.audit import record_audit_event
+from app.security.guardrails import build_guardrail_metadata
 
 
 class RiskConstraintError(ValueError):
@@ -451,4 +452,5 @@ def get_portfolio_summary(conn: sqlite3.Connection) -> dict[str, Any]:
         "snapshots": snapshots,
         "warnings": warnings,
         "stress_scenarios": stress_scenarios,
+        "guardrails": build_guardrail_metadata(get_settings().strict_dataset_only),
     }

@@ -168,6 +168,12 @@ class NewsSyncRequest(BaseModel):
     company_id: str = Field(..., min_length=1, max_length=64)
 
 
+class YFinanceSyncRequest(BaseModel):
+    tickers: list[str] | None = Field(default=None, max_length=50)
+    period: Literal["1mo", "3mo", "6mo", "1y", "2y"] = "1y"
+    include_indices: bool = True
+
+
 class HealthResponse(BaseModel):
     status: str
     environment: str

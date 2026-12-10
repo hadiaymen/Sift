@@ -12,7 +12,6 @@ from typing import TypeVar
 import httpx
 from google import genai
 from google.genai import types
-from google.genai.errors import APIError
 from pydantic import BaseModel, ValidationError
 
 from app.core.config import Settings, get_settings
@@ -139,24 +138,26 @@ class LLMClient:
 
         last_err: str | None = None
         started = time.perf_counter()
+        routine_model = self.settings.selected_llm_model
+        active_model = model
         for attempt in range(self.settings.llm_max_retries + 1):
             try:
                 if provider == "gemini":
                     raw_text, usage = await self._dispatch_gemini_request(
-                        model,
+                        active_model,
                         augmented_system,
                         user_prompt,
                         schema_cls,
                     )
                 else:
-                    raw_text = await self._dispatch_request(provider, model, augmented_system, user_prompt)
+                    raw_text = await self._dispatch_request(provider, active_model, augmented_system, user_prompt)
                     usage = (0, 0, 0)
                 parsed = _extract_json_object(raw_text)
                 validated = schema_cls.model_validate(parsed)
                 result = LLMExecutionResult(
                     executed=True,
                     provider=provider,
-                    model=model,
+                    model=active_model,
                     raw_text=raw_text,
                     purpose=purpose,
                     input_tokens=usage[0],
@@ -177,17 +178,9 @@ class LLMClient:
                     _RESPONSE_CACHE.popitem(last=False)
                 self.executions.append(result)
                 return validated, result
-            except (
-                APIError,
-                httpx.HTTPError,
-                TimeoutError,
-                json.JSONDecodeError,
-                ValidationError,
-                ValueError,
-                TypeError,
-                KeyError,
-                IndexError,
-            ) as exc:
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 — google-genai/httpx2 raise transport-specific errors that must fall back cleanly
                 detail = str(exc)[:200]
                 for secret in (self.settings.gemini_api_key, self.settings.llm_api_key):
                     if secret:
@@ -200,6 +193,16 @@ class LLMClient:
                     purpose or "unspecified",
                     last_err,
                 )
+                if attempt < self.settings.llm_max_retries:
+                    if (
+                        provider == "gemini"
+                        and ("429" in detail or "503" in detail or "404" in detail)
+                    ):
+                        if routine_model and active_model != routine_model:
+                            active_model = routine_model
+                        elif active_model != "gemini-3.5-flash":
+                            active_model = "gemini-3.5-flash"
+                    await asyncio.sleep(1.5 * (2**attempt))
 
         result = LLMExecutionResult(
             executed=False,
@@ -225,20 +228,37 @@ class LLMClient:
         sdk_client = genai.Client(api_key=api_key)
         async_client = sdk_client.aio
         try:
-            response = await asyncio.wait_for(
-                async_client.models.generate_content(
-                    model=model,
-                    contents=user_prompt,
-                    config=types.GenerateContentConfig(
-                        system_instruction=system_prompt,
-                        temperature=self.settings.llm_temperature,
-                        max_output_tokens=self.settings.llm_max_tokens,
-                        response_mime_type="application/json",
-                        response_schema=schema_cls,
+            try:
+                response = await asyncio.wait_for(
+                    async_client.models.generate_content(
+                        model=model,
+                        contents=user_prompt,
+                        config=types.GenerateContentConfig(
+                            system_instruction=system_prompt,
+                            temperature=self.settings.llm_temperature,
+                            max_output_tokens=self.settings.llm_max_tokens,
+                            response_mime_type="application/json",
+                            response_schema=schema_cls,
+                        ),
                     ),
-                ),
-                timeout=self.settings.llm_timeout_seconds,
-            )
+                    timeout=self.settings.llm_timeout_seconds,
+                )
+            except ValueError as exc:
+                if "additionalProperties" not in str(exc):
+                    raise
+                response = await asyncio.wait_for(
+                    async_client.models.generate_content(
+                        model=model,
+                        contents=user_prompt,
+                        config=types.GenerateContentConfig(
+                            system_instruction=system_prompt,
+                            temperature=self.settings.llm_temperature,
+                            max_output_tokens=self.settings.llm_max_tokens,
+                            response_mime_type="application/json",
+                        ),
+                    ),
+                    timeout=self.settings.llm_timeout_seconds,
+                )
         finally:
             try:
                 await async_client.aclose()

@@ -1,26 +1,76 @@
 export const API_BASE =
   process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/$/, "") || "http://localhost:8000";
 
-export class ApiError extends Error {
-  status: number;
-  constructor(status: number, message: string) {
-    super(message);
-    this.status = status;
+export interface RuntimeLogEntry {
+  timestamp: string;
+  method: string;
+  url: string;
+  status: number | string;
+  durationMs: number;
+  detail: string;
+}
+
+const runtimeLogs: RuntimeLogEntry[] = [];
+
+function pushRuntimeLog(entry: Omit<RuntimeLogEntry, "timestamp">) {
+  runtimeLogs.unshift({
+    ...entry,
+    timestamp: new Date().toISOString().slice(11, 19),
+  });
+  if (runtimeLogs.length > 15) {
+    runtimeLogs.length = 15;
   }
 }
 
-const REQUEST_TIMEOUT_MS = 10_000;
+export function getRuntimeLogs(): RuntimeLogEntry[] {
+  return [...runtimeLogs];
+}
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+export class ApiError extends Error {
+  status: number;
+  url: string;
+  rawError?: string;
+  constructor(status: number, message: string, url = "", rawError?: string) {
+    super(message);
+    this.status = status;
+    this.url = url;
+    this.rawError = rawError;
+  }
+}
+
+export function formatApiError(err: unknown, fallback = "Request failed."): string {
+  if (err instanceof ApiError) {
+    const diag = [err.rawError, err.url].filter(Boolean).join(" @ ");
+    return diag ? `${err.message} (${diag})` : err.message;
+  }
+  if (err instanceof Error) {
+    return `${err.name}: ${err.message}`;
+  }
+  return fallback;
+}
+
+const REQUEST_TIMEOUT_MS = 10_000;
+const WRITE_REQUEST_TIMEOUT_MS = 90_000;
+const SHOCK_RERUN_TIMEOUT_MS = 120_000;
+
+async function request<T>(
+  path: string,
+  init?: RequestInit,
+  customTimeoutMs?: number
+): Promise<T> {
   const method = (init?.method || "GET").toUpperCase();
   const maxAttempts = method === "GET" ? 2 : 1;
+  const timeoutMs =
+    customTimeoutMs ?? (method === "GET" ? REQUEST_TIMEOUT_MS : WRITE_REQUEST_TIMEOUT_MS);
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const fullUrl = `${API_BASE}${path}`;
+    const startedAt = Date.now();
 
     try {
-      const res = await fetch(`${API_BASE}${path}`, {
+      const res = await fetch(fullUrl, {
         ...init,
         signal: controller.signal,
         headers: {
@@ -36,36 +86,102 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
           const data = await res.json();
           if (data?.detail) detail = String(data.detail);
         } catch {
-          // ignore non-json error body
+          try {
+            const text = await res.text();
+            if (text) detail = text.slice(0, 200);
+          } catch {
+            // ignore unreadable error body
+          }
         }
+        pushRuntimeLog({
+          method,
+          url: fullUrl,
+          status: res.status,
+          durationMs: Date.now() - startedAt,
+          detail,
+        });
         if (attempt < maxAttempts && [502, 503, 504].includes(res.status)) {
           continue;
         }
-        throw new ApiError(res.status, detail);
+        console.error("[SIFT API HTTP Error]", method, fullUrl, res.status, detail);
+        throw new ApiError(res.status, detail, fullUrl, `HTTP ${res.status}: ${detail}`);
       }
 
       let parsed: unknown;
       try {
         parsed = await res.json();
       } catch {
-        throw new ApiError(502, "The backend returned invalid JSON.");
+        pushRuntimeLog({
+          method,
+          url: fullUrl,
+          status: 502,
+          durationMs: Date.now() - startedAt,
+          detail: "The backend returned invalid JSON.",
+        });
+        throw new ApiError(502, "The backend returned invalid JSON.", fullUrl);
       }
 
       if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-        throw new ApiError(502, "The backend returned an unexpected response shape.");
+        pushRuntimeLog({
+          method,
+          url: fullUrl,
+          status: 502,
+          durationMs: Date.now() - startedAt,
+          detail: "Unexpected non-object response shape.",
+        });
+        throw new ApiError(
+          502,
+          "The backend returned an unexpected response shape.",
+          fullUrl
+        );
       }
+      pushRuntimeLog({
+        method,
+        url: fullUrl,
+        status: res.status,
+        durationMs: Date.now() - startedAt,
+        detail: "OK",
+      });
       return parsed as T;
     } catch (err) {
       if (err instanceof ApiError) {
         throw err;
       }
       if (err instanceof DOMException && err.name === "AbortError") {
-        throw new ApiError(0, "The request timed out while waiting for the backend.");
+        pushRuntimeLog({
+          method,
+          url: fullUrl,
+          status: "TIMEOUT",
+          durationMs: Date.now() - startedAt,
+          detail: `AbortError after ${timeoutMs}ms`,
+        });
+        console.error("[SIFT API Timeout]", method, fullUrl, `${timeoutMs}ms`);
+        throw new ApiError(
+          0,
+          "The request timed out while waiting for the backend.",
+          fullUrl,
+          `AbortError after ${timeoutMs}ms`
+        );
       }
+      const rawDetail =
+        err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+      pushRuntimeLog({
+        method,
+        url: fullUrl,
+        status: "NET_ERR",
+        durationMs: Date.now() - startedAt,
+        detail: rawDetail,
+      });
       if (attempt < maxAttempts) {
         continue;
       }
-      throw new ApiError(0, err instanceof Error ? err.message : "Network request failed.");
+      console.error("[SIFT API Network Error]", method, fullUrl, rawDetail);
+      throw new ApiError(
+        0,
+        "The server is waking up or unreachable right now. Please try again in a few seconds.",
+        fullUrl,
+        rawDetail
+      );
     } finally {
       clearTimeout(timer);
     }
@@ -90,6 +206,16 @@ export const api = {
   syncInstrument: (instrumentId: string) =>
     request<Record<string, unknown>>(`/api/market/instruments/${encodeURIComponent(instrumentId)}/sync`, {
       method: "POST",
+    }),
+  syncYfinance: (tickers?: string[], period = "1y") =>
+    request<{
+      provider: string;
+      indices_synced: string[];
+      companies_synced: Array<{ company_id: string; ticker: string; bars: number; latest_close: number }>;
+      errors: Array<{ ticker: string; error: string }>;
+    }>("/api/market/yfinance/sync", {
+      method: "POST",
+      body: JSON.stringify({ tickers: tickers ?? null, period, include_indices: true }),
     }),
   news: (companyId?: string, includeStale = true, limit = 50) => {
     const params = new URLSearchParams();
@@ -241,11 +367,19 @@ export const api = {
     request<{
       feed_id: string;
       company_id: string;
-      research_id: string;
+      status?: "completed" | "queued" | "partial";
+      queued?: boolean;
+      job_id?: string;
+      research_id: string | null;
       parent_research_id: string | null;
-      forecast_id: string;
+      forecast_id: string | null;
       portfolio_warnings: string[];
-    }>(`/api/shocks/${encodeURIComponent(feed_id)}/rerun`, { method: "POST" }),
+      message?: string;
+    }>(
+      `/api/shocks/${encodeURIComponent(feed_id)}/rerun`,
+      { method: "POST" },
+      SHOCK_RERUN_TIMEOUT_MS
+    ),
 };
 
 export interface ProviderStatus {

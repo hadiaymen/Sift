@@ -37,7 +37,7 @@ See [docs/architecture.md](docs/architecture.md) for the full layered architectu
 
 ## 7. Technology Stack
 - **Frontend**: Next.js 15, React 19, TypeScript, Tailwind CSS v4, Recharts, Lucide Icons, Vitest, React Testing Library
-- **Backend**: Python, FastAPI, Pydantic v2, Pandas, NumPy, PyPDF, SQLite, Pytest
+- **Backend**: Python, FastAPI, Pydantic v2, Pandas, NumPy, scikit-learn, PyPDF, yfinance, SQLite, Pytest
 
 ## 8. Installation
 ```bash
@@ -63,8 +63,11 @@ Copy `.env.example` to `.env` and configure as needed:
 
 When `SIFT_LLM_PROVIDER=none`, SIFT explicitly reports `AI: Unconfigured (Deterministic)` and runs deterministic quantitative, filing-extraction, and security-verification pipelines without fabricating LLM execution.
 
-## 10. Dataset Setup
-- **Organisers' Dataset**: Upload CSV, JSON, TXT, MD, or PDF files directly via the Overview Dashboard (`Upload Dataset`) or `POST /api/dataset/upload`.
+## 10. Market Data Sources & Setup
+- **Live & Historical NSE Data (`yfinance`)**: Market prices, volumes, index benchmarks (`^NSEI` NIFTY 50, `^BSESN` SENSEX, `^NSEBANK` BANK NIFTY), fundamental snapshots, and ticker news for NSE `.NS` equities (e.g., `RELIANCE.NS`, `TCS.NS`, `HDFCBANK.NS`, `INFY.NS`, `ICICIBANK.NS`, `BHARTIARTL.NS`, `SBIN.NS`, `ITC.NS`, `LT.NS`, `SUNPHARMA.NS`) are sourced from **Yahoo Finance via `yfinance`**.
+  - Enable with `SIFT_ENABLE_DEV_YFINANCE=true` and `SIFT_STRICT_DATASET_ONLY=false` in `.env`.
+  - Sync from the Overview Dashboard (`Sync Live NSE (yfinance)`), via `POST /api/market/yfinance/sync`, or via `python backend/scripts/run_live_nse_pipeline.py` (which also exports `outputs/forecasts.json` and `outputs/paper_portfolio.json`).
+- **Custom Dataset Upload**: Upload CSV, JSON, TXT, MD, or PDF files directly via the Overview Dashboard (`Upload Dataset` / `Add Dataset Files`) or `POST /api/dataset/upload`.
 - **Synthetic Test Fixtures**: Isolated synthetic fixtures live in `data/fixtures/` and are strictly tagged `is_fixture=1` (`[SYNTHETIC FIXTURE]`).
 
 ## 11. Running Frontend and Backend
@@ -104,9 +107,10 @@ See [docs/methodology.md](docs/methodology.md).
 ## 16. Security Considerations
 See [docs/security.md](docs/security.md).
 
-## 17. Known Limitations
+## 17. Known Limitations & Outputs
 - Without an external LLM API key or local Ollama model configured, agent reasoning runs in deterministic mode only.
-- The organisers' official PromptWaves dataset was not present in the workspace during build; ingestion and workflows were verified using isolated synthetic fixtures.
+- `yfinance` provides delayed/historical Yahoo Finance market data for NSE `.NS` tickers and should not be treated as a real-time exchange feed.
+- Generated live NSE forecasts and paper portfolio outputs are saved in `outputs/forecasts.json` and `outputs/paper_portfolio.json`.
 
 ## 18. AI Coding Assistant Disclosure
 This codebase was implemented with the assistance of an AI coding agent (Antigravity / Gemini) and verified through automated tests and production builds.

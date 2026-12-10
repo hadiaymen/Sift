@@ -194,6 +194,85 @@ def parse_csv_bytes(raw_bytes: bytes, filename: str) -> ParsedDatasetBundle:
     return bundle
 
 
+def _append_json_market_row(bundle: ParsedDatasetBundle, mr: dict[str, Any]) -> bool:
+    code = mr.get("company_code") or mr.get("code") or mr.get("company_id") or mr.get("symbol")
+    close_val = _safe_float(mr.get("close_price") if mr.get("close_price") is not None else mr.get("close"))
+    trade_date = mr.get("trade_date") or mr.get("date")
+    if not (code and trade_date and close_val is not None):
+        return False
+    sector = mr.get("sector") or mr.get("industry") or "UNCLASSIFIED"
+    bundle.companies.setdefault(
+        code,
+        {
+            "code": code,
+            "sector": sector,
+            "market_cap_bucket": mr.get("market_cap_bucket", "UNKNOWN"),
+            "description": mr.get("description", f"Anonymised entity {code}"),
+        },
+    )
+    bundle.market_rows.append(
+        ParsedMarketRow(
+            company_code=code,
+            trade_date=str(trade_date)[:10],
+            close_price=close_val,
+            open_price=_safe_float(mr.get("open_price") if mr.get("open_price") is not None else mr.get("open")),
+            high_price=_safe_float(mr.get("high_price") if mr.get("high_price") is not None else mr.get("high")),
+            low_price=_safe_float(mr.get("low_price") if mr.get("low_price") is not None else mr.get("low")),
+            volume=_safe_float(mr.get("volume")),
+            benchmark_close=_safe_float(
+                mr.get("benchmark_close") if mr.get("benchmark_close") is not None else mr.get("benchmark")
+            ),
+            sector=sector,
+        )
+    )
+    return True
+
+
+def _append_json_feed(
+    bundle: ParsedDatasetBundle,
+    fi: dict[str, Any],
+    filename: str,
+    default_category: str = "market_news",
+) -> bool:
+    headline = fi.get("headline") or fi.get("title") or fi.get("subject")
+    content = fi.get("content") or fi.get("body") or fi.get("text") or fi.get("summary")
+    if not (headline and content):
+        return False
+    bundle.feed_rows.append(
+        ParsedFeedRow(
+            company_code=fi.get("company_code") or fi.get("company_id") or fi.get("code"),
+            headline=str(headline),
+            content=str(content),
+            source_identifier=str(fi.get("source_identifier") or fi.get("source") or filename),
+            timestamp=str(fi.get("timestamp") or fi.get("published_at") or fi.get("date") or "1970-01-01T00:00:00Z"),
+            category=str(fi.get("category") or fi.get("event_type") or default_category),
+        )
+    )
+    return True
+
+
+def _append_json_document(
+    bundle: ParsedDatasetBundle,
+    doc: dict[str, Any],
+    filename: str,
+    default_doc_type: str = "filing",
+) -> bool:
+    text = doc.get("content") or doc.get("text") or doc.get("transcript") or ""
+    if not text:
+        return False
+    bundle.documents.append(
+        {
+            "company_code": doc.get("company_code") or doc.get("company_id") or doc.get("code"),
+            "title": doc.get("title", filename),
+            "doc_type": doc.get("doc_type", default_doc_type),
+            "source_name": doc.get("source_name", filename),
+            "published_at": doc.get("published_at") or doc.get("date"),
+            "passages": chunk_text_into_passages(str(text)),
+        }
+    )
+    return True
+
+
 def parse_json_bytes(raw_bytes: bytes, filename: str) -> ParsedDatasetBundle:
     """Parse JSON objects or arrays containing companies, market records, filings, or feed items."""
     payload = json.loads(raw_bytes.decode("utf-8"))
@@ -210,78 +289,41 @@ def parse_json_bytes(raw_bytes: bytes, filename: str) -> ParsedDatasetBundle:
                     "description": comp.get("description", f"Anonymised entity {code}"),
                 }
 
-        for mr in payload.get("market_records", []):
-            code = mr.get("company_code") or mr.get("code") or mr.get("company_id")
-            close_val = _safe_float(mr.get("close_price") or mr.get("close"))
-            trade_date = mr.get("trade_date") or mr.get("date")
-            if code and trade_date and close_val is not None:
-                bundle.market_rows.append(
-                    ParsedMarketRow(
-                        company_code=code,
-                        trade_date=str(trade_date)[:10],
-                        close_price=close_val,
-                        open_price=_safe_float(mr.get("open_price") or mr.get("open")),
-                        high_price=_safe_float(mr.get("high_price") or mr.get("high")),
-                        low_price=_safe_float(mr.get("low_price") or mr.get("low")),
-                        volume=_safe_float(mr.get("volume")),
-                        benchmark_close=_safe_float(mr.get("benchmark_close") or mr.get("benchmark")),
-                    )
-                )
+        for key in ("market_records", "prices", "market_data"):
+            for mr in payload.get(key, []):
+                if isinstance(mr, dict):
+                    _append_json_market_row(bundle, mr)
 
-        for fi in payload.get("feed_items", []):
-            if fi.get("headline") and fi.get("content"):
-                bundle.feed_rows.append(
-                    ParsedFeedRow(
-                        company_code=fi.get("company_code") or fi.get("company_id"),
-                        headline=fi["headline"],
-                        content=fi["content"],
-                        source_identifier=fi.get("source_identifier", filename),
-                        timestamp=fi.get("timestamp", "1970-01-01T00:00:00Z"),
-                        category=fi.get("category", "market_news"),
-                    )
-                )
+        for key, default_cat in (
+            ("feed_items", "market_news"),
+            ("news", "market_news"),
+            ("posts", "market_news"),
+            ("social_feed", "market_news"),
+            ("macro_events", "macro_rate"),
+        ):
+            for fi in payload.get(key, []):
+                if isinstance(fi, dict):
+                    _append_json_feed(bundle, fi, filename, default_category=default_cat)
 
-        for doc in payload.get("documents", []):
-            if doc.get("content") or doc.get("text"):
-                text = doc.get("content") or doc.get("text", "")
-                bundle.documents.append(
-                    {
-                        "company_code": doc.get("company_code") or doc.get("company_id"),
-                        "title": doc.get("title", filename),
-                        "doc_type": doc.get("doc_type", "filing"),
-                        "source_name": doc.get("source_name", filename),
-                        "published_at": doc.get("published_at"),
-                        "passages": chunk_text_into_passages(text),
-                    }
-                )
+        for key, default_dtype in (
+            ("documents", "filing"),
+            ("filings", "filing"),
+            ("transcripts", "earnings_call"),
+            ("earnings_calls", "earnings_call"),
+            ("reports", "filing"),
+        ):
+            for doc in payload.get(key, []):
+                if isinstance(doc, dict):
+                    _append_json_document(bundle, doc, filename, default_doc_type=default_dtype)
     elif isinstance(payload, list):
-        # Treat list as either documents or feed items
         for item in payload:
             if not isinstance(item, dict):
                 continue
-            if item.get("headline") and item.get("content"):
-                bundle.feed_rows.append(
-                    ParsedFeedRow(
-                        company_code=item.get("company_code") or item.get("company_id"),
-                        headline=item["headline"],
-                        content=item["content"],
-                        source_identifier=item.get("source_identifier", filename),
-                        timestamp=item.get("timestamp", "1970-01-01T00:00:00Z"),
-                        category=item.get("category", "market_news"),
-                    )
-                )
-            elif item.get("content") or item.get("text"):
-                text = item.get("content") or item.get("text", "")
-                bundle.documents.append(
-                    {
-                        "company_code": item.get("company_code") or item.get("company_id"),
-                        "title": item.get("title", filename),
-                        "doc_type": item.get("doc_type", "filing"),
-                        "source_name": item.get("source_name", filename),
-                        "published_at": item.get("published_at"),
-                        "passages": chunk_text_into_passages(text),
-                    }
-                )
+            if _append_json_market_row(bundle, item):
+                continue
+            if _append_json_feed(bundle, item, filename):
+                continue
+            _append_json_document(bundle, item, filename)
     return bundle
 
 

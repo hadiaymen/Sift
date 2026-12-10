@@ -61,3 +61,19 @@ def test_company_search_filtering(client):
     alpha = client.get("/api/companies", params={"search": "ALPHA"}).json()["companies"]
     assert len(alpha) == 1
     assert alpha[0]["code"] == "COMP_ALPHA"
+
+
+def test_parse_json_promptwaves_synonym_keys():
+    json_data = b"""{
+      "prices": [{"company_code": "A17", "date": "2025-02-01", "close": 210.5, "sector": "PHARMA"}],
+      "transcripts": [{"company_code": "A17", "title": "Q4 Call", "transcript": "Management expects steady R&D spend."}],
+      "macro_events": [{"title": "RBI Policy Hold", "summary": "Repo rate unchanged at 6.5%.", "source": "rbi_wire", "date": "2025-02-02"}],
+      "social_feed": [{"company_code": "A17", "title": "Social buzz", "body": "Retail chatter surges.", "source": "forum"}]
+    }"""
+    bundle = parse_json_bytes(json_data, "bundle.json")
+    assert "A17" in bundle.companies
+    assert len(bundle.market_rows) == 1
+    assert len(bundle.documents) == 1
+    assert bundle.documents[0]["doc_type"] == "earnings_call"
+    assert len(bundle.feed_rows) == 2
+    assert {r.category for r in bundle.feed_rows} == {"market_news", "macro_rate"}
